@@ -5,7 +5,7 @@ import {
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { C, WEEK_DAYS } from '../theme';
 import { Schedule, normalizeScheduleType } from '../data';
-import { dateKeyOf, parseDateKey, timeToMinutes, weekdayIndex } from '../utils/date';
+import { dateKeyOf, isFinished, parseDateKey, timeToMinutes, weekdayIndex } from '../utils/date';
 import ScheduleCapsule from '../components/ScheduleCapsule';
 import Collapse from '../components/Collapse';
 
@@ -334,6 +334,19 @@ function HistoryScreen({
                   {mg.days.map((dg) => {
                     const dOpen = openDays.has(dg.key);
                     const dayOn = monthOn || selDays.has(dg.key);
+                    /*
+                     * 这一天做完了几条。历史页的用途是「回看做到没做到」，
+                     * 不是「那天排了什么」——所以摘要里给完成数，比给开始时间有用。
+                     */
+                    const doneCount = dg.items.filter((it) => isFinished(it, todayKey)).length;
+                    const allDone = doneCount === dg.items.length;
+                    // 全天都是休息日：说「休息日」比说「全部完成」对得上那天真实的样子
+                    const allRest = dg.items.every(
+                      (it) => normalizeScheduleType(it.type) === 'rest',
+                    );
+                    const daySummary = `${dg.items.length} 个日程 · ${
+                      allRest ? '休息日' : allDone ? '全部完成' : `完成 ${doneCount}`
+                    }`;
                     return (
                       <View key={dg.key} style={styles.dayBlock}>
                         <View style={[styles.dayCapsule, dayOn && styles.dayCapsuleOn]}>
@@ -350,10 +363,23 @@ function HistoryScreen({
                             onPress={() => (editing ? toggleDaySel(mg, dg.key) : toggleDayOpen(dg.key))}
                           >
                             <View style={styles.dayDots}>
+                              {/*
+                                小圆点改说「做到没做到」，不再说「是什么类型」。
+                                日程类型收成两类后，同一天几条的训练点全是同一个绿，
+                                排在一起等于没有信息量；换成完成态才一眼看出这天练没练完。
+                                  绿 = 完成 / 灰 = 没完成 / 灰蓝 = 休息日
+                              */}
                               {dg.items.slice(0, 3).map((it) => (
                                 <View
                                   key={it.id}
-                                  style={[styles.dayDot, { backgroundColor: C.typeDot[normalizeScheduleType(it.type)] }]}
+                                  style={[
+                                    styles.dayDot,
+                                    {
+                                      backgroundColor: normalizeScheduleType(it.type) === 'rest'
+                                        ? C.typeDot.rest
+                                        : (isFinished(it, todayKey) ? C.typeDot.train : '#D9DEE7'),
+                                    },
+                                  ]}
                                 />
                               ))}
                             </View>
@@ -364,9 +390,7 @@ function HistoryScreen({
                                   WEEK_DAYS[weekdayIndex(new Date(mg.y, mg.m, dg.d))]
                                 }`}
                               </Text>
-                              <Text style={styles.daySub}>
-                                {`${dg.items.length} 个日程 · ${dg.items[0].start} 起`}
-                              </Text>
+                              <Text style={styles.daySub}>{daySummary}</Text>
                             </View>
                             <TouchableOpacity
                               style={styles.chevronHit}
