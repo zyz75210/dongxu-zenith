@@ -13,7 +13,8 @@ import {
   timeToMinutes, weekdayIndex,
 } from '../utils/date';
 import ScheduleCapsule, { TYPE_NAME } from '../components/ScheduleCapsule';
-import StreakFlame, { streakSub } from '../components/StreakFlame';
+import StreakFlame, { streakSubPool } from '../components/StreakFlame';
+import RotatingText from '../components/RotatingText';
 
 type Props = {
   /** 全部日程（本页按选中日期过滤并排序） */
@@ -70,6 +71,149 @@ const DIM_COLOR = '#C4C9D2';
  * 统一到深的那一档——灰条本来就靠这点深度才托得住上面那几个圆点。
  */
 const BAND = '#F2F3F6';
+
+/**
+ * 本次冷启动的随机种子。
+ *
+ * 模块只在 App 启动时求值一次，所以它天然满足两个条件：
+ *   · 同一次运行内不变 —— 切日期、勾一条都不会让文案乱跳；
+ *   · 每次冷启动都不同 —— 用户重开 App，开场那句就换一个。
+ * 这就是话术方案里「随机起点」想要的效果，比 hash(userId+日期) 更贴近体感：
+ * 后者在同一天永远算出同一个起点，重开多少次都看到同一句。
+ */
+const SESSION_SEED = Math.floor(Math.random() * 100000);
+
+/** 日期串 + 会话种子 → 落在 [0, len) 的起始序号。同一天内恒定 */
+function seedIndex(key: string, len: number): number {
+  if (len <= 0) return 0;
+  let h = SESSION_SEED;
+  for (let i = 0; i < key.length; i += 1) {
+    h = (h * 31 + key.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h) % len;
+}
+
+/**
+ * 冷启动招呼语（两句，拼在每个池的末尾）。
+ *
+ * 不写「又」「好久不见」这种预设：新人第一次打开也应该是这句话成立的，
+ * 不能对着一个从没来过的人说「又见面了」。
+ */
+const GREETINGS = [
+  '嗨，小绳在呢 👋',
+  '来啦？今天也动一动',
+];
+
+/**
+ * 引导句：把用户的注意力往右边引。
+ *
+ * 分两种，对应右侧两种真实动作：
+ *   report → 「本月 X/Y ›」点进数据报告
+ *   add    → 「排一条 / 想安排运动就点我 / 点加号安排」点进新建
+ * 只在右侧真的能点时才会拼进池子（见 leftView 里的 rightCta 判断）——
+ * 往一个点不动的地方引，比不引更伤人。
+ * 文案里不写「›」：副行本身不可点，加箭头会让人去点它。
+ */
+const CTA_REPORT_SUBS = [
+  '右边能看当月报告',
+  '这个月的成绩，点右边看',
+];
+const CTA_ADD_SUBS = [
+  '右边可以加一条',
+  '想跳就在右边排一条',
+];
+
+/**
+ * 「今天有连击、还没点亮」这一态的副文案池（话术方案 v3.1）。
+ *
+ * 只收不含天数的句子：主行已经是「连击 N 天」，副行再报一次数字就是啰嗦。
+ * 必须是模块级常量 —— 轮播组件靠数组引用判断「池子有没有换」，
+ * 每次渲染新建数组会让它每 5 秒重置一次，永远停在第 1 句。
+ */
+const PENDING_SUBS = [
+  '就差今天，跳完这份连击就稳了',
+  '跳几下，把连击接上',
+  '小绳给你留着位置呢 👀',
+];
+
+/**
+ * 另外三个「今天」空态的副文案池。
+ *
+ * 空态本来只有主行一句状态（「第一次来？」「今天还空着」），
+ * 一句话摆在那儿像块牌子，没人跟他说第二句。副行补的是「宽慰」而不是「催促」——
+ * 动作已经在右侧（想安排运动就点我 / 排一条，点亮今天），副行再喊一遍就啰嗦了。
+ *
+ * 语气宪法：每 6 句最多出现 1 次「小绳」；不威胁断签、不替用户下结论。
+ */
+/** 第一次来：一条记录都没有。别一上来就派任务，先给个低到不像任务的门槛 */
+const NEW_USER_SUBS = [
+  '随便跳几下也算',
+  '不用先想好计划',
+  '小绳在这儿等你 👀',
+];
+/** 今天没排，但以前练过：不劝、不追问，给他「空着也合法」的许可 */
+const EMPTY_TODAY_SUBS = [
+  '今天没排，不勉强',
+  '空着也没关系',
+  '小绳今天待命，随时喊',
+];
+/** 今天排了但还没练：主行已经说了「在等你」，副行只补怎样算完成 */
+const PLANNED_SUBS = [
+  '练完来打个勾',
+  '跳完点亮今天，很简单',
+  '几分钟就够',
+];
+/** 今天正好是休息日：恢复日不需要被动，话术只负责「让歇着这件事合法」 */
+const TODAY_REST_SUBS = [
+  '该歇就歇，才练得久',
+  '歇够了才练得动',
+  '休息也在计划里',
+];
+
+/* ---------------- 其余日期的副文案池 ---------------- */
+
+/** 未来日期、还没排：主行说「还没安排」，副行给个轻推，不催 */
+const FUTURE_EMPTY_SUBS = [
+  '想好了就加一条',
+  '提前排好，到时候省心',
+  '小绳先空着等你',
+];
+/** 未来日期、已排好：只陈述「到时候按计划走」，不提前制造压力 */
+const FUTURE_PLANNED_SUBS = [
+  '到那天再说',
+  '提前排好，心里有数',
+  '到时候按计划走',
+];
+/** 历史空日：不翻旧账（红线①），只说「空着也没什么」 */
+const HISTORY_EMPTY_SUBS = [
+  '空一天没什么',
+  '那天本来就没安排',
+  '不用回头看',
+];
+/** 历史全部完成：这时夸一句具体的，比单纯「已完成」有分量 */
+const HISTORY_DONE_SUBS = [
+  '这天的都做完了',
+  '一条没落，很稳',
+  '收工，明天见',
+];
+/** 历史一条没完成：不追问原因、不替他下结论，只往前看 */
+const HISTORY_MISS_SUBS = [
+  '不影响后面的',
+  '就当休息了',
+  '不用回头算',
+];
+/** 历史只排了休息、已打卡：恢复日也值得被承认 */
+const REST_DONE_SUBS = [
+  '这天本来就不用练',
+  '歇够了才练得动',
+  '休息也在计划里',
+];
+/** 历史只排了休息、没打卡：休息日本来就无需操作，责任在产品不在用户 */
+const REST_MISS_SUBS = [
+  '没事，休息照样算',
+  '不影响休息',
+  '休息日不用打卡',
+];
 /**
  * 是不是训练类。休息不算训练，统计口径要分开算：
  * 用户安排了休息日不代表「练了一次」，否则「本月训练 X/Y」会被休息撑虚。
@@ -731,6 +875,21 @@ function CalendarScreen({
   const hasRecord = useMemo(() => schedules.length > 0, [schedules]);
 
   /**
+   * 右侧那个动作到底是什么，决定副行该怎么引导：
+   *   report → 「本月 X/Y ›」进数据报告
+   *   add    → 「排一条 / 想安排运动就点我 / 点加号安排」进新建
+   *   null   → 只是一行字（本月休息 N 天 / 那月是空的 / 还空着），点了没反应
+   * 顺序必须和下面 JSX 里右侧的渲染顺序一致，否则会引导到点不动的地方。
+   */
+  const rightCta = useMemo((): 'report' | 'add' | null => {
+    if (!hasRecord) return 'add';
+    if (statsBar.isFutureDay && daySchedules.length === 0) return 'add';
+    if (statsBar.monthTotal > 0) return 'report';
+    if (statsBar.monthTotal === 0 && statsBar.monthRest === 0 && statsBar.isThisMonth) return 'add';
+    return null;
+  }, [hasRecord, statsBar, daySchedules]);
+
+  /**
    * 数据条左侧那句短话。
    * 今天 → 说「当下的连续战绩」；历史 → 说「那天的结果」；未来 → 只说「安排」。
    * 三种时间态必须分开，否则会出现「三个月前的那天，你已坚持 12 天」这种驴唇不对马嘴。
@@ -742,8 +901,11 @@ function CalendarScreen({
     num?: string;
     unit?: string;
     text?: string;
-    /** 副文案：空态时不给（这一天什么都没排，就别再补一句评价了，劝的话交给下方空态卡） */
-    sub?: string;
+    /**
+     * 副文案轮播池。有值时每 5 秒换一句（淡出淡入）。
+     * 一个字符串也能当池传（长度 1 时等同静态文字），所以不再单设静态的 sub 字段。
+     */
+    subPool?: string[];
     /** 有值就表示「这一档用自绘火焰」，值即轮廓形态；其余状态仍用 Ionicons */
     flame?: 'solid' | 'linear';
     /**
@@ -753,6 +915,34 @@ function CalendarScreen({
      */
     firstVisit?: boolean;
   } => {
+    /**
+     * 组池子的规则（2026-12 定）：
+     *   1. 「今天」这一屏，第一句固定是冷启动招呼语（两句里随机一句）——
+     *      打开 App 先被招呼一声，比先看到数据像个人。
+     *   2. 中间是这一档的基础句。
+     *   3. 末尾只放**一句**引导语。两种说法都说一遍会像在念稿，
+     *      每轮随机挑一句，重复得没那么机械。
+     * rightCta 为 null（右侧只是文字、点不动）时整段引导都不放。
+     *
+     * 池首有招呼语时，轮播的循环起点要跳过它（父级传 loopStart=1），
+     * 否则 30 秒后又冒一句「嗨，小绳在呢」。
+     */
+    const buildPool = (base: string[]): string[] => {
+      const ctas = rightCta === 'report'
+        ? CTA_REPORT_SUBS
+        : rightCta === 'add' ? CTA_ADD_SUBS : [];
+      const parts: string[] = [];
+      // 招呼语只在「今天」出现：切到昨天还说「来啦」很怪
+      if (dayKey === todayKey) {
+        parts.push(GREETINGS[seedIndex(`${todayKey}#greet`, GREETINGS.length)]);
+      }
+      parts.push(...base);
+      if (ctas.length > 0) {
+        parts.push(ctas[seedIndex(`${dayKey}#cta`, ctas.length)]);
+      }
+      return parts;
+    };
+
     const total = daySchedules.length;
     const doneCount = daySchedules.filter((s) => isFinished(s, todayKey)).length;
     // 训练与休息分开：文案要对得上「练了」还是「歇了」，不能混着说
@@ -763,33 +953,62 @@ function CalendarScreen({
     // 未来：还没发生，只陈述排了几条，不做任何评价
     if (statsBar.isFutureDay) {
       return total > 0
-        ? { icon: 'calendar-outline', color: C.primary, text: `已安排 ${total} 条`, sub: '到那天再说' }
-        : { icon: 'calendar-outline', color: C.gray, text: '还没安排' };
+        ? {
+          icon: 'calendar-outline', color: C.primary, text: `已安排 ${total} 条`,
+          subPool: buildPool(FUTURE_PLANNED_SUBS),
+        }
+        : {
+          icon: 'calendar-outline', color: C.gray, text: '还没安排',
+          subPool: buildPool(FUTURE_EMPTY_SUBS),
+        };
     }
 
     // 历史：说那天的结果
     if (statsBar.isPastDay) {
       // 那天压根没排——别说「忙忘啦」，那是在冤枉人
       if (total === 0) {
-        return { icon: 'remove-outline', color: C.gray, text: '没安排' };
+        return {
+          icon: 'remove-outline', color: C.gray, text: '那天空着',
+          subPool: buildPool(HISTORY_EMPTY_SUBS),
+        };
       }
       // 那天只排了休息：这是计划内的恢复日，不能按「训练完成率」去算
       if (trainTotal === 0) {
         return doneCount === total
-          ? { icon: 'moon', color: C.typeDot.rest, text: '休息到位', sub: '这天本来就不用练' }
-          // 「下次记得勾一下」是在指责用户，而休息日本来就不需要他操作，责任在产品
-          : { icon: 'moon-outline', color: C.gray, text: '休息没打卡', sub: '忘勾了，不影响休息' };
+          ? {
+            icon: 'moon', color: C.typeDot.rest, text: '休息到位',
+            subPool: buildPool(REST_DONE_SUBS),
+          }
+          // 休息日本来就不需要他操作，责任在产品，不在用户
+          : {
+            icon: 'moon-outline', color: C.gray, text: '休息不受影响',
+            subPool: buildPool(REST_MISS_SUBS),
+          };
       }
       if (trainDone === trainTotal) {
-        return { icon: 'checkmark-circle', color: C.done, text: '全部完成', sub: '这天的都做完了' };
+        return {
+          icon: 'checkmark-circle', color: C.done, text: '全部完成',
+          subPool: buildPool(HISTORY_DONE_SUBS),
+        };
       }
       if (trainDone > 0) {
         return {
           icon: 'checkmark-circle-outline', color: C.halfUp,
-          text: `完成 ${trainDone}/${trainTotal}`, sub: `还剩 ${trainTotal - trainDone} 条没勾`,
+          text: `完成 ${trainDone}/${trainTotal}`,
+          // 这组含当天真实数字，只能就地生成；leftView 本身是 useMemo，
+          // 依赖不变时数组引用稳定，不会把轮播计时器重置
+          subPool: buildPool([
+            `还剩 ${trainTotal - trainDone} 条没勾`,
+            '补上就齐了',
+            '差一点点',
+          ]),
         };
       }
-      return { icon: 'ellipse-outline', color: C.gray, text: '没完成', sub: '大概是忙忘了' };
+      // 「大概是忙忘了」是替用户下结论（红线③），换成翻篇的说法
+      return {
+        icon: 'ellipse-outline', color: C.gray, text: '那天没练，翻篇了',
+        subPool: buildPool(HISTORY_MISS_SUBS),
+      };
     }
 
     // 今天：火焰三态，严格对应「今天做到了没有」
@@ -798,17 +1017,27 @@ function CalendarScreen({
       const restOnlyToday = trainTotal === 0 && total > 0;
       return {
         icon: 'flame', color: C.fire, flame: 'solid',
-        prefix: '已坚持', num: String(statsBar.streak), unit: '天',
-        // 副文案跟着阶位走：每满 10 天换一句，和火焰的华丽度同步升级
-        sub: restOnlyToday ? '该歇就歇，才练得久' : streakSub(statsBar.streak),
+        prefix: '连击', num: String(statsBar.streak), unit: '天',
+        // 副文案跟着阶位走：每满 10 天换一档，同一天内恒定、隔天换一句；
+        // 休息日不夸跳跃，说句「该歇就歇」才对得上他今天真的没练，也不参与轮播
+        subPool: buildPool(
+          restOnlyToday ? TODAY_REST_SUBS : streakSubPool(statsBar.streak),
+        ),
       };
     }
     // ② 今天还没完成，但有连续记录 → 档位色线性，亮着但没实心：提醒今天还差一次
     if (statsBar.streak > 0) {
       return {
         icon: 'flame-outline', color: C.fire, flame: 'linear',
-        prefix: '已坚持', num: String(statsBar.streak), unit: '天',
-        sub: total === 0 ? undefined : '今天补上，别断了',
+        prefix: '连击', num: String(statsBar.streak), unit: '天',
+        /*
+         * 「别断了」是威胁断签（红线②），换成正向的句子池。
+         * 今天没排的时候不能说「就差今天」—— 他今天压根没安排，谈不上差；
+         * 这时只给一句「想动就动」，右侧自然有「排一条」接着。
+         */
+        subPool: buildPool(
+          total === 0 ? ['今天想动就动，不用等'] : PENDING_SUBS,
+        ),
       };
     }
     // ③ 没有连续记录 → 线性灰
@@ -816,20 +1045,22 @@ function CalendarScreen({
     if (total > 0) {
       return {
         icon: 'flame-outline', color: C.gray, flame: 'linear',
-        text: '今天还没动',
-        sub: '练完来打个勾',
+        text: '今天的训练在等你 👀',
+        subPool: buildPool(PLANNED_SUBS),
       };
     }
     // 今天一条都没排：这就是空态。数据条只说事实，不劝 ——
     // 一屏只劝一次，劝的活归下方那张空态卡（它有三个训练色块和按钮）
     // 但如果一条日程都没有过（新用户，或把历史都删光了），
-    // 「今天还没排」是在陈述一件他不知道怎么改的事，换成「第一次来？」才对得上他现在的处境。
+    // 「今天还空着」是在陈述一件他不知道怎么改的事，换成「第一次来？」才对得上他现在的处境。
+    // 副行补一句宽慰：光一句「第一次来？」摆在那儿像块牌子，没人跟他说第二句。
     return {
       icon: 'flame-outline', color: C.gray, flame: 'linear',
-      text: hasRecord ? '今天还没排' : '第一次来？',
+      text: hasRecord ? '今天还空着，想跳吗？' : '第一次来？',
+      subPool: buildPool(hasRecord ? EMPTY_TODAY_SUBS : NEW_USER_SUBS),
       firstVisit: !hasRecord,
     };
-  }, [daySchedules, statsBar, hasRecord]);
+  }, [daySchedules, statsBar, hasRecord, rightCta, dayKey, todayKey]);
 
   const prevDate = new Date(view.y, view.m - 1, 1);
   const nextDate = new Date(view.y, view.m + 1, 1);
@@ -1226,40 +1457,63 @@ function CalendarScreen({
 
         {/* 数据条：左侧说「今天/那天怎么样了」，右侧说「这一周练了几次」 */}
         <View style={styles.statsBar}>
-          <View style={styles.statsLeft}>
-            <View style={styles.statsFireRow}>
-              {/*
-                用 App 同款 Ionicons 扁平图标替代 emoji（emoji 是全彩写实风，和扁平界面不是一套）。
-                图标形状本身就区分状态：火焰=当下战绩、勾=完成、空圈=没完成、横线=没安排。
-              */}
-              {leftView.flame ? (
-                <StreakFlame
-                  streak={statsBar.streak}
-                  doneToday={leftView.flame === 'solid'}
-                  size={17}
-                />
+          {/*
+            火焰单独占一个固定槽位。
+            1) 放大了（17 → 26），成为这一条最亮的东西；
+            2) 槽位尺寸写死、内容居中，火焰以后要跳、要长、要冒火星都在这个框里画，
+               不会推动右边的文字 —— 这就是「给动画预留空间」的做法。
+            非火焰状态（勾/月亮/横线）也走这个槽位，保证图标基线永远一致。
+          */}
+          <View style={styles.flameSlot}>
+            {leftView.flame ? (
+              <StreakFlame
+                streak={statsBar.streak}
+                doneToday={leftView.flame === 'solid'}
+                size={26}
+              />
+            ) : (
+              <Ionicons name={leftView.icon} size={22} color={leftView.color} />
+            )}
+          </View>
+
+          {/*
+            文字独立成列：主行在上、副行在下，两者左边缘同一个 x。
+            列高写死 47（28 + 3 + 16），有没有副文案都不会让主行上下漂 ——
+            换日期、换话术时整条高度和主行位置都不动。
+          */}
+          <View style={styles.statsTextCol}>
+            <View style={styles.statsMainRow}>
+              {leftView.num !== undefined ? (
+                <View style={styles.statsStreakPair}>
+                  {leftView.prefix ? (
+                    <Text style={styles.statsStreakPrefix}>{leftView.prefix}</Text>
+                  ) : null}
+                  <Text style={styles.statsStreakNum}>{leftView.num}</Text>
+                  {leftView.unit ? (
+                    <Text style={styles.statsStreakLabel}>{leftView.unit}</Text>
+                  ) : null}
+                </View>
               ) : (
-                <Ionicons name={leftView.icon} size={17} color={leftView.color} />
+                <Text style={styles.statsStreakStart} numberOfLines={1}>{leftView.text}</Text>
               )}
-              <View style={styles.statsStreakPair}>
-                {leftView.num !== undefined ? (
-                  <>
-                    {leftView.prefix ? (
-                      <Text style={styles.statsStreakPrefix}>{leftView.prefix}</Text>
-                    ) : null}
-                    <Text style={styles.statsStreakNum}>{leftView.num}</Text>
-                    {leftView.unit ? (
-                      <Text style={styles.statsStreakLabel}>{leftView.unit}</Text>
-                    ) : null}
-                  </>
-                ) : (
-                  <Text style={styles.statsStreakStart}>{leftView.text}</Text>
-                )}
-              </View>
             </View>
-            {/* 空态没有副文案：数据条在这一屏只负责报事实，整条会更矮、更轻 */}
-            {leftView.sub ? (
-              <Text style={styles.statsStreakSub}>{leftView.sub}</Text>
+            {leftView.subPool ? (
+              <RotatingText
+                pool={leftView.subPool}
+                /*
+                 * 今天 = 冷启动那一屏：固定从第 0 句（招呼语）开始，循环时跳过它。
+                 * 历史/未来没有招呼语，就从池子里随机一句开始，并避开末尾的引导句
+                 * （一上来就「点右边看报告」像广告）。
+                 */
+                initialIndex={
+                  dayKey === todayKey
+                    ? 0
+                    : seedIndex(dayKey, leftView.subPool.length - (rightCta ? 1 : 0))
+                }
+                loopStart={dayKey === todayKey ? 1 : 0}
+                style={styles.statsStreakSub}
+                numberOfLines={1}
+              />
             ) : null}
           </View>
 
@@ -1325,7 +1579,7 @@ function CalendarScreen({
                   onPress={onOpenAdd}
                   hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                 >
-                  <Text style={styles.statsEmpty}>排一条</Text>
+                  <Text style={styles.statsEmpty}>排一条，点亮今天</Text>
                   <Ionicons
                     name="chevron-forward"
                     size={12}
@@ -1601,23 +1855,49 @@ const styles = StyleSheet.create({
   emptyCtaText: { fontSize: 13, color: C.white, fontWeight: '500' },
 
   // 数据条：连续打卡 + 本月训练进度
+  // 高度 69 写死，左右中三块内容统一高 47 —— 47 + 上下各 11 = 69。
+  // 三块都在 69 里垂直居中，所以：
+  //   左边两行组合的顶到边框 11、底到边框 11（上下相等）；
+  //   右边单行也在 47 的框里居中，上下同样是 11；
+  //   两侧到边框的距离数值一致，不是「左边贴着、右边飘在中间」。
   statsBar: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    flexDirection: 'row', alignItems: 'center',
     backgroundColor: BAND, borderRadius: 14,
-    paddingHorizontal: 16, paddingVertical: 12, marginBottom: 18,
+    paddingHorizontal: 14,
+    height: 69,
+    marginBottom: 18,
   },
-  statsLeft: {},
-  statsFireRow: { flexDirection: 'row', alignItems: 'center' },
-  // 数字和「天」用 baseline 对齐，图标用外层 center 对齐数字块，不会一高一低
-  statsStreakPair: { flexDirection: 'row', alignItems: 'baseline', marginLeft: 5 },
-  // 「已坚持」作为前缀小字，和「天」同一层级；数字才是视觉重点
+  // 火焰槽位：固定 44 宽 × 47 高、内容居中，和文字列等高。
+  // 以后火焰要做跳动/放大/火星，都在这块框里画，框不动，右边文字就不会被推着走。
+  flameSlot: {
+    width: 44, height: 47,
+    alignItems: 'center', justifyContent: 'center',
+    marginRight: 8,
+  },
+  // 文字列：主行在上、副行在下，左边缘同一条竖线。
+  // 高度固定 47，没有副文案时下方留空 —— 主行位置才不会上下漂。
+  statsTextCol: { flex: 1, height: 47 },
+  // 主行占 28：22px 数字（行高约 26）和 15px 文字（行高 20）都在这条线上居中
+  statsMainRow: { height: 28, justifyContent: 'center' },
+  // 数字和「天」用 baseline 对齐，数字才是视觉重点
+  statsStreakPair: { flexDirection: 'row', alignItems: 'baseline' },
+  // 「连击」作为前缀小字，和「天」同一层级
   statsStreakPrefix: { fontSize: 12, color: C.sub },
   statsStreakNum: { fontSize: 22, fontWeight: 'bold', color: C.text, marginLeft: 3 },
   statsStreakLabel: { fontSize: 12, color: C.sub, marginLeft: 2 },
   // 0 天时显示的邀请文案，替代「已坚持 0 天」
-  statsStreakStart: { fontSize: 15, fontWeight: '600', color: C.text },
-  statsStreakSub: { fontSize: 11, color: C.sub, marginTop: 3 },
-  statsRight: { alignItems: 'flex-end' },
+  // lineHeight 固定：文案里带 emoji 时安卓会把行撑高，切日期时数据条会跟着跳一下
+  statsStreakStart: {
+    fontSize: 15, lineHeight: 20, fontWeight: '600', color: C.text,
+  },
+  // 同上：副文案会轮播、且部分句子带 emoji，行高写死才不会一蹦一蹦
+  statsStreakSub: { fontSize: 11, lineHeight: 16, color: C.sub, marginTop: 3 },
+  // 右侧动作区：和文字列同为 47 高、内容居中。
+  // 这样「到边距离」与左边组合完全一致（都是 11），而不是单行自己飘在中间。
+  statsRight: {
+    height: 47, justifyContent: 'center',
+    alignItems: 'flex-end', marginLeft: 8,
+  },
   // 本月没排训练时的引导文案
   statsEmpty: { fontSize: 13, color: C.primary, fontWeight: '500' },
   statsWeekRow: { flexDirection: 'row', alignItems: 'baseline' },

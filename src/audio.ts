@@ -115,12 +115,21 @@ export function useVoice() {
   const stopAll = () => {
     genRef.current += 1;
     clearTimers();
-    if (playerRef.current) {
-      try { playerRef.current.pause(); } catch { /* 忽略 */ }
-      try { playerRef.current.remove(); } catch { /* 忽略 */ }
-      playerRef.current = null;
+    const p = playerRef.current;
+    playerRef.current = null;
+    if (p) {
+      /*
+       * 顺序有讲究：**先静音，再暂停，最后释放**。
+       * 安卓上 remove() 是异步回收，原生缓冲区里剩下的音频还会漏出来大半秒 ——
+       * 只调 pause/remove 会出现「退出去了还在念口令」。
+       * volume 归零是同步生效的，能立刻哑掉，不依赖回收什么时候完成。
+       */
+      try { p.volume = 0; } catch { /* 忽略 */ }
+      try { p.pause(); } catch { /* 忽略 */ }
+      try { p.remove(); } catch { /* 忽略 */ }
     }
     try { Speech.stop(); } catch { /* 忽略 */ }
+    if (__DEV__) console.log('[voice] stopAll');
   };
 
   /** 页面卸载时，把还活着的播放器、定时器一起清掉 */

@@ -7,23 +7,30 @@ import { C } from '../theme';
  * 主页日程右侧的状态胶囊：
  * - default 未完成：浅灰胶囊 + 空心圆 + 灰色类型名（空心圆暗示「点一下能勾上」）
  * - done    已完成：浅蓝胶囊 + 勾 + 类型名
- * - overdue 已超时：浅红胶囊 + 叉 + 类型名
+ * - overdue 已超时（历史）：浅红胶囊 + 叉 + 类型名
+ * - expired 今天已过时：马卡龙黄胶囊 + 时钟 + 类型名
+ *   和 overdue 分开：历史没练是「已经过去了」，今天没练只是「时间点过了」，
+ *   还来得及补，用红叉去说它太凶了。
  * - rest    休息日：浅灰蓝胶囊 + 无图标（休息不需要勾选，给空心圆反而在骗人去点）
  */
-export type PillState = 'default' | 'done' | 'overdue' | 'rest';
+export type PillState = 'default' | 'done' | 'overdue' | 'expired' | 'rest';
 
 const CHECK_PATH = 'M2.8 6.2 L5.1 8.6 L9.4 3.2';
 const CROSS_PATH = 'M3.4 3.4 L8.6 8.6 M8.6 3.4 L3.4 8.6';
+/** 时钟：外圈 + 两根指针。用两段圆弧拼整圆，避免手写单弧算错扫掠方向 */
+const CLOCK_PATH = 'M2.4 6 A3.6 3.6 0 1 1 9.6 6 A3.6 3.6 0 1 1 2.4 6 M6 3.8 L6 6.2 L7.5 7.1';
 
 // default（未完成）态给一个「空心圆」视觉：让用户一眼看懂「这是一个待勾选的完成框，点一下就完成」
 const CIRCLE_PATH = 'M6 6 m -4 0 a 4 4 0 1 0 8 0 a 4 4 0 1 0 -8 0';
 
-type PillIcon = 'check' | 'cross' | 'circle' | null;
+type PillIcon = 'check' | 'cross' | 'circle' | 'clock' | null;
 
 const LOOKS: Record<PillState, { bg: string; fg: string; icon: PillIcon }> = {
   default: { bg: C.soft, fg: C.gray, icon: 'circle' },
   done: { bg: '#E9F0FE', fg: C.primary, icon: 'check' },
   overdue: { bg: '#FCEBEA', fg: C.danger, icon: 'cross' },
+  // 马卡龙黄：低饱和、偏奶油，和上面的浅蓝/浅红是同一档轻盈度，不抢眼但能认出来
+  expired: { bg: '#FFF4CE', fg: '#C79A2B', icon: 'clock' },
   rest: { bg: '#EFF3F5', fg: C.typeDot.rest, icon: null },
 };
 
@@ -74,6 +81,15 @@ export default function ScheduleStatusPill({ label, state, onPress }: Props) {
                   fill="none"
                   stroke={look.fg}
                   strokeWidth={1.6}
+                />
+              ) : look.icon === 'clock' ? (
+                <Path
+                  d={CLOCK_PATH}
+                  fill="none"
+                  stroke={look.fg}
+                  strokeWidth={1.4}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                 />
               ) : (
                 <Path

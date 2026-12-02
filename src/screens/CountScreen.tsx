@@ -440,6 +440,9 @@ function CountScreen({
   voiceCtlRef.current = voiceCtl;
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
+  /** 这一页是否还在屏幕上：计时到点、结束播报都要看它，避免退出后又被叫回来 */
+  const activeRef = useRef(active);
+  activeRef.current = active;
   /**
    * 摄像头朝向。
    * 默认后置（拍全身、视野宽）；前置留给"想看着屏幕跳"或用支架对着自己的场景。
@@ -612,11 +615,18 @@ function CountScreen({
   /**
    * 语音只在相机训练界面生效。
    * 这页是常驻挂载的（靠 active 控制显隐，不卸载），所以不能只靠组件卸载清理。
-   * 这里在「离开相机页」这个沿上主动停掉所有语音 —— 无论用户是点左上角关闭、
-   * 系统返回手势、还是切到别的页面，只要 active 变 false，残留的播报/嘟声全停。
+   *
+   * 离开这一页要做两件事，缺一不可：
+   *   1) 把阶段收回到 ready —— 计时 effect 是靠 phase 判断「在不在跑」的，
+   *      phase 还停在 'running' 的话，定时跳到点仍会调 finish() → sayStop()，
+   *      退出十几秒后突然冒出一声「停」，就是这条漏的。
+   *   2) 静音 —— 已经开口的那句立刻哑掉。
    */
   useEffect(() => {
-    if (!active) voiceCtlRef.current.stopAll();
+    if (active) return;
+    phaseRef.current = 'ready';
+    setPhase('ready');
+    voiceCtlRef.current.stopAll();
   }, [active]);
 
   /**
@@ -1260,8 +1270,12 @@ function CountScreen({
     return () => sub.remove();
   }, []);
 
-  /** 结束：定格数据、停掉计数、进结果页 */
+  /**
+   * 结束：定格数据、停掉计数、进结果页。
+   * 已经离开这一页就直接返回 —— 否则退出后计时器到点会在这里补喊一声「停」。
+   */
   const finish = useCallback(() => {
+    if (!activeRef.current) return;
     if (phaseRef.current === 'done' || phaseRef.current === 'ready') return;
     runningRef.current = false;
     const c = countRef.current;
@@ -1387,6 +1401,9 @@ function CountScreen({
   /** 左上角关闭：中途退出，不保存成绩 */
   const stop = () => {
     runningRef.current = false;
+    // 阶段必须收回来：只停语音不够，计时 effect 还在跑，到点会 finish() → 播「停」
+    phaseRef.current = 'ready';
+    setPhase('ready');
     voiceCtlRef.current.stopAll();
     onExit();
   };

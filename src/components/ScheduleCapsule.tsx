@@ -2,6 +2,7 @@ import React, { memo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { C } from '../theme';
 import { Schedule, ScheduleType } from '../data';
+import { timeToMinutes } from '../utils/date';
 import ScheduleStatusPill, { PillState } from './ScheduleStatusPill';
 
 /** 类型中文名：tag 缺失时兜底 */
@@ -38,13 +39,41 @@ function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain }: Props
    */
   const canTrain = item.type === 'rope'
     && (item.ropeMode === undefined || item.ropeMode === 'timer' || item.ropeMode === 'count');
+
+  /**
+   * 今天、这条已经过了结束时间、但还没勾 → 「已过时」。
+   *
+   * 和历史的 overdue 分成两个状态：历史没练是覆水难收，红叉是对的；
+   * 今天只是「这个时间点过去了」，还剩大半天可以补，用马卡龙黄提醒就够，
+   * 用红叉说它失败太重了。
+   *
+   * 这里取的是渲染那一刻的时间：进来时算一次，页面放着不动不会自己变黄。
+   * 但用户只要点一下、切个日期、勾一条，就会重算 —— 没必要为它挂一个秒级定时器。
+   */
+  const nowMinutes = (() => {
+    const d = new Date();
+    return d.getHours() * 60 + d.getMinutes();
+  })();
+  const isToday = item.date === todayKey;
+  const timePassed = isToday && nowMinutes >= timeToMinutes(item.end);
+
   const state: PillState = isRest
     ? 'rest'
     : item.completed
       ? 'done'
       : item.date < todayKey
         ? 'overdue'
-        : 'default';
+        : timePassed
+          ? 'expired'
+          : 'default';
+
+  /*
+   * 「去训练」什么时候关掉：
+   *   1) 本来就不能练（体能/跑步/花样跳/自由跳）；
+   *   2) 已经勾完了 —— 练过了还摆一个「去训练」，等于让用户再练一遍。
+   * 两种情况都变灰，已完成的再加一道删除线，让「这条路已经走完」一眼可见。
+   */
+  const goDisabled = !canTrain || !!item.completed;
 
   return (
     <TouchableOpacity style={styles.capsule} activeOpacity={0.75} onPress={onPress}>
@@ -62,12 +91,19 @@ function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain }: Props
           {onGoTrain && !isRest && (
             <TouchableOpacity
               style={styles.goTrain}
-              activeOpacity={canTrain ? 0.6 : 1}
-              disabled={!canTrain}
+              activeOpacity={goDisabled ? 1 : 0.6}
+              disabled={goDisabled}
               onPress={() => onGoTrain(item)}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <Text style={[styles.goTrainText, !canTrain && styles.goTrainOff]}>
+              <Text
+                style={[
+                  styles.goTrainText,
+                  goDisabled && styles.goTrainOff,
+                  // 已完成额外加删除线：灰是「点不动」，划掉才是「这件事已经了结」
+                  item.completed && styles.goTrainDone,
+                ]}
+              >
                 去训练 ›
               </Text>
             </TouchableOpacity>
@@ -103,6 +139,8 @@ const styles = StyleSheet.create({
   goTrainText: { fontSize: 12, color: C.primary, fontWeight: '500' },
   /** 不可训练：转灰，但保留位置 —— 版式不因为类型不同而跳动 */
   goTrainOff: { color: '#C2C8D2' },
+  /** 已完成：再加删除线，和灰字一起表达「这个入口已经用不上了」 */
+  goTrainDone: { textDecorationLine: 'line-through' },
 });
 
 // 列表里可能有几十条，memo 让没变化的那几条跳过重渲染
