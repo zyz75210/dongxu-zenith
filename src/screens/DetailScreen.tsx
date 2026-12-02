@@ -131,7 +131,13 @@ function DetailScreen({
       >
         {/* 顶部 */}
         <View style={styles.header}>
-          <TouchableOpacity style={styles.circle} onPress={onBack} activeOpacity={0.7}>
+          <TouchableOpacity
+            style={styles.circle}
+            onPress={onBack}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="返回"
+          >
             <Ionicons name="chevron-back-outline" size={18} color={C.text} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>训练清单</Text>
@@ -139,6 +145,8 @@ function DetailScreen({
             style={styles.circle}
             onPress={() => onEdit(item)}
             activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="编辑日程"
           >
             <Ionicons name="create-outline" size={17} color={C.text} />
           </TouchableOpacity>

@@ -255,7 +255,13 @@ function HistoryScreen({
     <View style={styles.root}>
       {/* 顶部：返回 / 标题 / 编辑 */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.circle} onPress={onBack} activeOpacity={0.7}>
+        <TouchableOpacity
+          style={styles.circle}
+          onPress={onBack}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="返回"
+        >
           <Ionicons name="chevron-back-outline" size={18} color={C.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>

@@ -294,7 +294,13 @@ function WorkoutListScreen({
         </View>
       ) : (
         <View style={styles.header}>
-          <TouchableOpacity style={styles.backBtn} activeOpacity={0.8} onPress={onBack}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            activeOpacity={0.8}
+            onPress={onBack}
+            accessibilityRole="button"
+            accessibilityLabel="返回"
+          >
             <Ionicons name="chevron-back" size={20} color={C.text} />
           </TouchableOpacity>
           <Text style={styles.title}>成绩</Text>

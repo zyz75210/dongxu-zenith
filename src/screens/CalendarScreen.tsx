@@ -1329,13 +1329,25 @@ function CalendarScreen({
           </TouchableOpacity>
 
           <View style={styles.headerIcons}>
-            <TouchableOpacity style={styles.iconCircle} activeOpacity={0.7} onPress={openSearch}>
+            {/*
+              图标按钮必须有 label：读屏只念得出「按钮」两个字，
+              用户根本不知道点下去是搜索还是设置。
+            */}
+            <TouchableOpacity
+              style={styles.iconCircle}
+              activeOpacity={0.7}
+              onPress={openSearch}
+              accessibilityRole="button"
+              accessibilityLabel="搜索日程"
+            >
               <Ionicons name="search-outline" size={18} color={C.text} />
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.iconCircle}
               activeOpacity={0.7}
               onPress={onOpenSettings}
+              accessibilityRole="button"
+              accessibilityLabel="设置"
             >
               <Ionicons name="settings-outline" size={18} color={C.text} />
             </TouchableOpacity>

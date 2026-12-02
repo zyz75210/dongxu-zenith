@@ -112,7 +112,13 @@ function ProfileEditScreen({
       >
         {/* 顶部 */}
         <View style={styles.header}>
-          <TouchableOpacity style={styles.circle} onPress={onClose} activeOpacity={0.7}>
+          <TouchableOpacity
+            style={styles.circle}
+            onPress={onClose}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="关闭"
+          >
             <Ionicons name="chevron-back-outline" size={18} color={C.text} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>个人资料</Text>

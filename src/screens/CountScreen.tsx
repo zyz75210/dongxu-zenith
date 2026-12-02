@@ -1522,6 +1522,8 @@ function CountScreen({
         style={[styles.closeBtn, { top: topPad + 2 }]}
         activeOpacity={0.8}
         onPress={stop}
+        accessibilityRole="button"
+        accessibilityLabel="退出训练"
       >
         <Ionicons name="close" size={20} color={C.white} />
       </TouchableOpacity>

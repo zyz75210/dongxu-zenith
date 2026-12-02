@@ -498,13 +498,18 @@ function AddScheduleScreen({
       >
         {/* 顶部 */}
         <View style={styles.header}>
-          <TouchableOpacity style={styles.circle} onPress={onClose} activeOpacity={0.7}>
+          <TouchableOpacity
+            style={styles.circle}
+            onPress={onClose}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="关闭"
+          >
             <Ionicons name="close-outline" size={18} color={C.text} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>{editItem ? '编辑日程' : '新建训练计划'}</Text>
-          <TouchableOpacity style={styles.circle} activeOpacity={0.7}>
-            <Ionicons name="ellipsis-horizontal" size={18} color={C.text} />
-          </TouchableOpacity>
+          {/* 占位：撑住 header 的 space-between，让标题保持居中（原来这里是个点了没反应的「⋯」） */}
+          <View style={styles.circleGhost} />
         </View>
         <Text style={styles.subtitle}>
           {editItem ? '修改' : '为'} {date.y}年{date.m + 1}月{date.d}日 {editItem ? '的安排' : '创造新的安排'}
@@ -969,6 +974,8 @@ const styles = StyleSheet.create({
     width: 34, height: 34, borderRadius: 17,
     backgroundColor: C.soft, alignItems: 'center', justifyContent: 'center',
   },
+  // 不可点的占位：尺寸和左边的关闭圆钮一致，只为把标题顶在正中
+  circleGhost: { width: 34, height: 34 },
   headerTitle: { fontSize: 16, fontWeight: '600', color: C.text },
   subtitle: { fontSize: 12, color: C.gray, textAlign: 'center', marginTop: 8, marginBottom: 22 },
 
