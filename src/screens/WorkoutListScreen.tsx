@@ -1,16 +1,17 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text,
+  Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text,
   TextInput, TouchableOpacity, View,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { C } from '../theme';
 import {
-  computeStats, durationWord, formatDuration, MODE_WORD, STANDARD,
+  computeStats, durationWord, formatClock, formatDuration, MODE_WORD, STANDARD,
   type StyleBest, type Workout, type WorkoutStats,
 } from '../workout';
 import { jumpStyleLabel, type JumpStyle } from '../jumpStyle';
 import { dateKeyOf } from '../utils/date';
+import { groupDigits, type Totals } from '../totals';
 
 /**
  * 解析成绩页搜索输入。和主页的 parseDateInput 不同：
@@ -50,24 +51,48 @@ function parseWorkoutQuery(raw: string): { year: number; month: number; day?: nu
   return { year: y, month: m - 1, day: d };
 }
 
-/** 一个日期分组：标题 + 该组内的记录 */
-type Group = { key: string; title: string; items: Workout[] };
+/**
+ * 一个日期分组：一天一组。
+ *
+ * 之前是按「今天 / 昨天 / 某年某月」分组 —— 月份那组会把整月十几次训练
+ * 平铺出来，翻记录要一直滑。改成一天一组、默认只展开最近一天，
+ * 一屏能看见十几天，想细看再点开。
+ */
+type Group = {
+  key: string;
+  title: string;
+  items: Workout[];
+  /** 这天的累计个数，写在组头 */
+  total: number;
+};
 
 type Props = {
   active: boolean;
   workouts: Workout[];
+  /** 累计数据：不随记录删除而减少 */
+  totals: Totals;
   onBack: () => void;
   onRename: (id: string, name: string) => void;
   onDelete: (id: string) => void;
+  /** 批量删除（编辑模式） */
+  onDeleteMany: (ids: string[]) => void;
+  /** 清零累计数据（编辑模式里明确确认后才调） */
+  onResetTotals: () => void;
 };
 
-/** 左侧日期块拆成两行：年份在上、月.日在下面 */
-function splitDate(at: number) {
-  const d = new Date(at);
-  return {
-    year: String(d.getFullYear()),
-    md: `${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`,
-  };
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** 组的标题：今天 / 昨天 / 12月2日 / 2025年12月2日 */
+function groupTitleOf(key: string, now: Date): string {
+  const todayKey = dateKeyOf(now);
+  const yesterday = new Date(now.getTime() - 86400000);
+  if (key === todayKey) return '今天';
+  if (key === dateKeyOf(yesterday)) return '昨天';
+
+  const [y, m, d] = key.split('-').map(Number);
+  return y === now.getFullYear()
+    ? `${m} 月 ${d} 日`
+    : `${y} 年 ${m} 月 ${d} 日`;
 }
 
 /**
@@ -77,14 +102,17 @@ function splitDate(at: number) {
  * 两个入口、一个页面，不会出现两套各自维护的记录。
  *
  * 版式：顶部一块统计（本月次数 / 连续天数 / 两种跳法的最好成绩），
- * 下面一条条胶囊记录。统计置顶是因为「我最近练得怎么样」比
+ * 下面按天折叠的记录。统计置顶是因为「我最近练得怎么样」比
  * 「我 11 月 23 日练了什么」更常被看。
+ *
+ * 右上角「编辑」进入批量删除模式；累计数据（历史总数 / 最高成绩）
+ * 不随记录删除而减少，只有在这个模式里点「清零」并二次确认才会归零。
  */
 function WorkoutListScreen({
-  active, workouts, onBack, onRename, onDelete,
+  active, workouts, totals, onBack, onRename, onDelete, onDeleteMany, onResetTotals,
 }: Props) {
-  /** 正在编辑的记录；null = 弹窗关着 */
-  const [editing, setEditing] = useState<Workout | null>(null);
+  /** 正在改名的记录；null = 弹窗关着 */
+  const [renaming, setRenaming] = useState<Workout | null>(null);
   const [draft, setDraft] = useState('');
   /** 页面内轻提示（视频待开发、统计口径说明都用它） */
   const [toast, setToast] = useState('');
@@ -94,6 +122,15 @@ function WorkoutListScreen({
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
   const [searchErr, setSearchErr] = useState<string | null>(null);
+
+  /** 展开的日期组；默认只展开最近一天 */
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  /** 是否已经做过「默认展开最近一天」这件事 */
+  const inited = useRef(false);
+
+  /** 批量删除模式 */
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const showToast = useCallback((text: string) => {
     setToast(text);
@@ -111,17 +148,10 @@ function WorkoutListScreen({
   const filter = useMemo(() => parseWorkoutQuery(query), [query]);
 
   /**
-   * 过滤 + 按日期分组。
-   * 顺序：先按 filter 过滤（筛月 / 筛日），再把「今天」「昨天」单独拎出来置顶，
-   * 其余按「YYYY年M月」归组，组内按时间倒序。
+   * 过滤 + 按天分组。
+   * 组按日期倒序，组内按时间倒序。
    */
   const groups = useMemo<Group[]>(() => {
-    const now = new Date();
-    const todayKey = dateKeyOf(now);
-    const yesterday = new Date(now.getTime() - 86400000);
-    const yesterdayKey = dateKeyOf(yesterday);
-
-    // 先过滤
     let list = workouts;
     if (filter) {
       list = workouts.filter((w) => {
@@ -132,48 +162,52 @@ function WorkoutListScreen({
       });
     }
 
-    // 再按时间倒序
     const sorted = [...list].sort((a, b) => b.at - a.at);
-
+    const map = new Map<string, Group>();
     const out: Group[] = [];
-    const monthMap = new Map<string, Group>();
+    const now = new Date();
 
     for (const w of sorted) {
       const key = dateKeyOf(new Date(w.at));
-      let group: Group;
-      if (key === todayKey) {
-        group = out[0]?.key === '__today__'
-          ? out[0]
-          : { key: '__today__', title: '今天', items: [] };
-        if (out[0]?.key !== '__today__') out.unshift(group);
-      } else if (key === yesterdayKey) {
-        // 昨天：跟在今天后面
-        group = out[0]?.key === '__yesterday__'
-          ? out[0]
-          : { key: '__yesterday__', title: '昨天', items: [] };
-        const todayIdx = out.findIndex((g) => g.key === '__today__');
-        if (todayIdx === -1) {
-          if (out[0]?.key !== '__yesterday__') out.unshift(group);
-        } else if (out[todayIdx + 1]?.key !== '__yesterday__') {
-          out.splice(todayIdx + 1, 0, group);
-        }
-      } else {
-        const d = new Date(w.at);
-        const mk = `${d.getFullYear()}-${d.getMonth()}`;
-        const title = `${d.getFullYear()}年${d.getMonth() + 1}月`;
-        if (!monthMap.has(mk)) {
-          group = { key: mk, title, items: [] };
-          monthMap.set(mk, group);
-          out.push(group);
-        } else {
-          group = monthMap.get(mk)!;
-        }
+      let g = map.get(key);
+      if (!g) {
+        g = { key, title: groupTitleOf(key, now), items: [], total: 0 };
+        map.set(key, g);
+        out.push(g);
       }
-      group.items.push(w);
+      g.items.push(w);
+      g.total += Math.max(0, Math.round(w.count || 0));
     }
-
     return out;
   }, [workouts, filter]);
+
+  /*
+   * 首次进页面（或记录刚加载完）默认展开最近一天。
+   * 搜索到某一天时也自动展开那组 —— 不然筛完看到标题却看不见内容，像是没筛到。
+   */
+  useEffect(() => {
+    if (groups.length === 0) return;
+    if (!inited.current) {
+      inited.current = true;
+      setOpen(new Set([groups[0].key]));
+      return;
+    }
+    if (filter?.day !== undefined) {
+      const hit = groups.find((g) => {
+        const [y, m, d] = g.key.split('-').map(Number);
+        return y === filter.year && m - 1 === filter.month && d === filter.day;
+      });
+      if (hit) setOpen((prev) => (prev.has(hit.key) ? prev : new Set(prev).add(hit.key)));
+    }
+  }, [groups, filter]);
+
+  const toggleGroup = useCallback((key: string) => {
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  }, []);
 
   const openSearch = () => {
     setQuery('');
@@ -205,19 +239,91 @@ function WorkoutListScreen({
     if (searchErr) setSearchErr(null);
   };
 
-  const openEdit = useCallback((w: Workout) => {
-    setEditing(w);
+  const openRename = useCallback((w: Workout) => {
+    setRenaming(w);
     setDraft(w.name);
   }, []);
 
-  const closeEdit = useCallback(() => setEditing(null), []);
+  const closeRename = useCallback(() => setRenaming(null), []);
 
-  const submit = useCallback(() => {
-    if (!editing) return;
+  const submitRename = useCallback(() => {
+    if (!renaming) return;
     const name = draft.trim();
-    if (name) onRename(editing.id, name);
-    setEditing(null);
-  }, [editing, draft, onRename]);
+    if (name) onRename(renaming.id, name);
+    setRenaming(null);
+  }, [renaming, draft, onRename]);
+
+  /* ---- 批量删除 ---- */
+
+  const enterSelect = () => {
+    setSelectMode(true);
+    setSelected(new Set());
+    setSearching(false);
+  };
+
+  const exitSelect = () => {
+    setSelectMode(false);
+    setSelected(new Set());
+  };
+
+  const toggleSelect = useCallback((id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }, []);
+
+  /** 当前可见（过滤后）的全部记录 id —— 全选只作用于看得见的那些 */
+  const visibleIds = useMemo(
+    () => groups.flatMap((g) => g.items.map((w) => w.id)),
+    [groups],
+  );
+  const allSelected = visibleIds.length > 0 && selected.size === visibleIds.length;
+
+  const toggleSelectAll = () => {
+    setSelected(allSelected ? new Set() : new Set(visibleIds));
+  };
+
+  const confirmDelete = () => {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    Alert.alert(
+      `删除 ${ids.length} 条训练记录？`,
+      '累计数据（历史总跳绳个数、历史最高成绩）不会跟着减少，删完仍然是原来的数字。',
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '删除',
+          style: 'destructive',
+          onPress: () => {
+            onDeleteMany(ids);
+            setSelected(new Set());
+            setSelectMode(false);
+            showToast(`已删除 ${ids.length} 条记录`);
+          },
+        },
+      ],
+    );
+  };
+
+  const confirmResetTotals = () => {
+    Alert.alert(
+      '清零累计数据？',
+      '历史总跳绳个数和两项最高成绩都会归零，训练记录本身不受影响。这个操作不能撤销。',
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '清零',
+          style: 'destructive',
+          onPress: () => {
+            onResetTotals();
+            showToast('累计数据已清零');
+          },
+        },
+      ],
+    );
+  };
 
   if (!active) return null;
 
@@ -292,6 +398,30 @@ function WorkoutListScreen({
             <Text style={styles.searchCancel}>取消</Text>
           </TouchableOpacity>
         </View>
+      ) : selectMode ? (
+        <View style={styles.header}>
+          <TouchableOpacity
+            style={styles.headerTextBtn}
+            activeOpacity={0.6}
+            onPress={exitSelect}
+            accessibilityRole="button"
+            accessibilityLabel="退出编辑"
+          >
+            <Text style={styles.headerTextBtnLabel}>取消</Text>
+          </TouchableOpacity>
+          <Text style={styles.title}>
+            {selected.size > 0 ? `已选 ${selected.size} 条` : '选要删的记录'}
+          </Text>
+          <TouchableOpacity
+            style={styles.headerTextBtn}
+            activeOpacity={0.6}
+            onPress={toggleSelectAll}
+            accessibilityRole="button"
+            accessibilityLabel={allSelected ? '取消全选' : '全选'}
+          >
+            <Text style={styles.headerTextBtnLabel}>{allSelected ? '全不选' : '全选'}</Text>
+          </TouchableOpacity>
+        </View>
       ) : (
         <View style={styles.header}>
           <TouchableOpacity
@@ -309,8 +439,23 @@ function WorkoutListScreen({
             activeOpacity={0.7}
             onPress={openSearch}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="按日期搜索成绩"
           >
             <Ionicons name="search" size={18} color={C.text} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.editBtn}
+            activeOpacity={0.7}
+            onPress={enterSelect}
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+            accessibilityRole="button"
+            accessibilityLabel="编辑，批量删除训练记录"
+            disabled={workouts.length === 0}
+          >
+            <Text style={[styles.editBtnText, workouts.length === 0 && styles.editBtnTextOff]}>
+              编辑
+            </Text>
           </TouchableOpacity>
         </View>
       )}
@@ -323,52 +468,108 @@ function WorkoutListScreen({
 
       <ScrollView
         style={styles.list}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          selectMode && styles.listContentWithBar,
+        ]}
         showsVerticalScrollIndicator={false}
       >
-        {/*
-          统计模块。
-          点它会说明口径 —— 「最好成绩」不是所有训练里挑最大，
-          只认两个固定档位，不说清楚会被当成算错了。
-        */}
-        <TouchableOpacity
-          style={styles.statsCard}
-          activeOpacity={0.9}
-          onPress={() => showToast(
-            `只有标准档位参与评比：换脚跳 ${durationWord(STANDARD.alternate.timerTarget)} / ${STANDARD.alternate.countTarget} 个，`
-            + `并脚跳 ${durationWord(STANDARD.together.timerTarget)} / ${STANDARD.together.countTarget} 个`,
-          )}
-        >
-          <View style={styles.sumRow}>
-            <View style={styles.sumItem}>
-              <Text style={styles.sumLabel}>本月训练</Text>
-              <View style={styles.sumValueRow}>
-                <Text style={styles.sumValue}>{stats.monthCount}</Text>
-                <Text style={styles.sumUnit}>次</Text>
+        {selectMode ? (
+          /*
+           * 编辑模式：统计卡换成累计数据。
+           * 这一屏用户正在决定"删什么"，需要看见"删了会动哪些、不会动哪些" ——
+           * 累计数据就是这里唯一不跟着删的东西，所以摆在这儿并给一个清零入口。
+           */
+          <View style={styles.totalsCard}>
+            <View style={styles.totalsHead}>
+              <Text style={styles.totalsTitle}>累计数据</Text>
+              <Text style={styles.totalsHint}>删记录不影响这里</Text>
+            </View>
+
+            <View style={styles.totalsRow}>
+              <Text style={styles.totalsLabel}>历史总跳绳</Text>
+              <View style={styles.totalsValueRow}>
+                <Text style={styles.totalsValue}>{groupDigits(totals.totalJumps)}</Text>
+                <Text style={styles.totalsUnit}>个</Text>
               </View>
             </View>
 
-            <View style={styles.sumDivider} />
-
-            <View style={styles.sumItem}>
-              <Text style={styles.sumLabel}>连续训练</Text>
-              <View style={styles.sumValueRow}>
-                <Text style={styles.sumValue}>{stats.streakDays}</Text>
-                <Text style={styles.sumUnit}>天最高</Text>
+            <View style={styles.totalsRow}>
+              <Text style={styles.totalsLabel}>换脚跳 30 秒最高</Text>
+              <View style={styles.totalsValueRow}>
+                <Text style={styles.totalsValue}>
+                  {totals.bestAlternate30 ? groupDigits(totals.bestAlternate30.count) : '—'}
+                </Text>
+                {totals.bestAlternate30 ? <Text style={styles.totalsUnit}>个</Text> : null}
               </View>
             </View>
+
+            <View style={styles.totalsRow}>
+              <Text style={styles.totalsLabel}>并脚跳 1 分钟最高</Text>
+              <View style={styles.totalsValueRow}>
+                <Text style={styles.totalsValue}>
+                  {totals.bestTogether60 ? groupDigits(totals.bestTogether60.count) : '—'}
+                </Text>
+                {totals.bestTogether60 ? <Text style={styles.totalsUnit}>个</Text> : null}
+              </View>
+            </View>
+
+            <TouchableOpacity
+              style={styles.resetBtn}
+              activeOpacity={0.6}
+              onPress={confirmResetTotals}
+              accessibilityRole="button"
+              accessibilityLabel="清零累计数据"
+            >
+              <Ionicons name="refresh-outline" size={13} color={C.danger} />
+              <Text style={styles.resetText}>清零累计数据</Text>
+            </TouchableOpacity>
           </View>
+        ) : (
+          /*
+            统计模块。
+            点它会说明口径 —— 「最好成绩」不是所有训练里挑最大，
+            只认两个固定档位，不说清楚会被当成算错了。
+          */
+          <TouchableOpacity
+            style={styles.statsCard}
+            activeOpacity={0.9}
+            onPress={() => showToast(
+              `只有标准档位参与评比：换脚跳 ${durationWord(STANDARD.alternate.timerTarget)} / ${STANDARD.alternate.countTarget} 个，`
+              + `并脚跳 ${durationWord(STANDARD.together.timerTarget)} / ${STANDARD.together.countTarget} 个`,
+            )}
+          >
+            <View style={styles.sumRow}>
+              <View style={styles.sumItem}>
+                <Text style={styles.sumLabel}>本月训练</Text>
+                <View style={styles.sumValueRow}>
+                  <Text style={styles.sumValue}>{stats.monthCount}</Text>
+                  <Text style={styles.sumUnit}>次</Text>
+                </View>
+              </View>
 
-          <View style={styles.statsLine} />
+              <View style={styles.sumDivider} />
 
-          <View style={styles.bestHead}>
-            <Text style={styles.bestHeadText}>最好成绩</Text>
-            <Ionicons name="information-circle-outline" size={13} color={C.gray} />
-          </View>
+              <View style={styles.sumItem}>
+                <Text style={styles.sumLabel}>连续训练</Text>
+                <View style={styles.sumValueRow}>
+                  <Text style={styles.sumValue}>{stats.streakDays}</Text>
+                  <Text style={styles.sumUnit}>天最高</Text>
+                </View>
+              </View>
+            </View>
 
-          {renderBest('alternate', stats.best.alternate)}
-          {renderBest('together', stats.best.together)}
-        </TouchableOpacity>
+            <View style={styles.statsLine} />
+
+            <View style={styles.bestHead}>
+              <Text style={styles.bestHeadText}>最好成绩</Text>
+              <Ionicons name="information-circle-outline" size={13} color={C.gray} />
+            </View>
+
+            {renderBest('alternate', stats.best.alternate)}
+            {renderBest('together', stats.best.together)}
+          </TouchableOpacity>
+        )}
 
         {workouts.length === 0 ? (
           <View style={styles.empty}>
@@ -383,70 +584,124 @@ function WorkoutListScreen({
             <Text style={styles.emptyText}>换个月份或日期再试试，或点取消回到全部</Text>
           </View>
         ) : (
-          groups.map((g) => (
-            <View key={g.key}>
-              <View style={styles.groupHeader}>
-                <Text style={styles.groupTitle}>{g.title}</Text>
-                <Text style={styles.groupCount}>{g.items.length} 次</Text>
+          groups.map((g) => {
+            // 编辑模式强制全展开：要勾选就不能把东西藏起来
+            const isOpen = selectMode || open.has(g.key);
+            return (
+              <View key={g.key} style={styles.groupWrap}>
+                <TouchableOpacity
+                  style={styles.groupHeader}
+                  activeOpacity={selectMode ? 1 : 0.6}
+                  disabled={selectMode}
+                  onPress={() => toggleGroup(g.key)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${g.title}，${g.items.length} 次，${isOpen ? '收起' : '展开'}`}
+                >
+                  <Text style={styles.groupTitle}>{g.title}</Text>
+                  <Text style={styles.groupCount}>
+                    {g.items.length} 次 · {groupDigits(g.total)} 个
+                  </Text>
+                  {!selectMode && (
+                    <Ionicons
+                      name={isOpen ? 'chevron-up' : 'chevron-down'}
+                      size={14}
+                      color={C.gray}
+                    />
+                  )}
+                </TouchableOpacity>
+
+                {isOpen && (
+                  <View style={styles.groupBody}>
+                    {g.items.map((w) => {
+                      const checked = selected.has(w.id);
+                      return (
+                        <TouchableOpacity
+                          key={w.id}
+                          style={[styles.pill, checked && styles.pillChecked]}
+                          activeOpacity={0.8}
+                          onPress={() => (selectMode ? toggleSelect(w.id) : openRename(w))}
+                        >
+                          {/* 编辑模式左侧换成勾选圈；平时这里是开始时间 */}
+                          {selectMode ? (
+                            <View style={[styles.checkCircle, checked && styles.checkCircleOn]}>
+                              {checked && (
+                                <Ionicons name="checkmark" size={12} color={C.white} />
+                              )}
+                            </View>
+                          ) : null}
+
+                          <View style={styles.timeBox}>
+                            <Text style={styles.timeText}>{formatClock(w.at)}</Text>
+                          </View>
+
+                          {/* 中：跳法 + 训练内容 / 成绩 */}
+                          <View style={styles.pillMain}>
+                            <Text style={styles.pillMeta} numberOfLines={1}>
+                              {jumpStyleLabel(w.jumpStyle)} · {MODE_WORD[w.mode]}
+                              {w.mode === 'timer'
+                                ? ` ${durationWord(Math.round(w.target))}`
+                                : ` ${w.target} 个`}
+                            </Text>
+                            <View style={styles.pillValueRow}>
+                              <Text style={styles.pillCount}>{w.count}</Text>
+                              <Text style={styles.pillCountUnit}>个</Text>
+                              <Text style={styles.pillTime}>· {formatDuration(w.duration)}</Text>
+                            </View>
+                          </View>
+
+                          {/* 右：视频回放（功能未开）；编辑模式下收起来，避免和勾选抢点击 */}
+                          {!selectMode && (
+                            <TouchableOpacity
+                              style={styles.videoBtn}
+                              activeOpacity={0.75}
+                              onPress={() => showToast('视频回放功能还在开发')}
+                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            >
+                              <Ionicons name="play" size={13} color={C.primary} />
+                            </TouchableOpacity>
+                          )}
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                )}
               </View>
-              {g.items.map((w) => {
-                const d = splitDate(w.at);
-                return (
-                  <TouchableOpacity
-                    key={w.id}
-                    style={styles.pill}
-                    activeOpacity={0.8}
-                    onPress={() => openEdit(w)}
-                  >
-                    {/* 左：年份在上、月日在下 */}
-                    <View style={styles.dateBox}>
-                      <Text style={styles.dateYear}>{d.year}</Text>
-                      <Text style={styles.dateMD}>{d.md}</Text>
-                    </View>
-
-                    {/* 中：跳法 + 训练内容 / 成绩 */}
-                    <View style={styles.pillMain}>
-                      <Text style={styles.pillMeta} numberOfLines={1}>
-                        {jumpStyleLabel(w.jumpStyle)} · {MODE_WORD[w.mode]}
-                        {w.mode === 'timer'
-                          ? ` ${durationWord(Math.round(w.target))}`
-                          : ` ${w.target} 个`}
-                      </Text>
-                      <View style={styles.pillValueRow}>
-                        <Text style={styles.pillCount}>{w.count}</Text>
-                        <Text style={styles.pillCountUnit}>个</Text>
-                        <Text style={styles.pillTime}>· {formatDuration(w.duration)}</Text>
-                      </View>
-                    </View>
-
-                    {/* 右：视频回放（功能未开） */}
-                    <TouchableOpacity
-                      style={styles.videoBtn}
-                      activeOpacity={0.75}
-                      onPress={() => showToast('视频回放功能还在开发')}
-                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                    >
-                      <Ionicons name="play" size={13} color={C.primary} />
-                    </TouchableOpacity>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          ))
+            );
+          })
         )}
       </ScrollView>
 
+      {/* 编辑模式的底部操作条：只有这里有"删除"，平时不占地方 */}
+      {selectMode ? (
+        <View style={styles.bulkBar}>
+          <Text style={styles.bulkHint}>
+            {selected.size > 0 ? `已选 ${selected.size} 条` : '点记录左侧圆圈选择'}
+          </Text>
+          <TouchableOpacity
+            style={[styles.bulkBtn, selected.size === 0 && styles.bulkBtnOff]}
+            activeOpacity={selected.size === 0 ? 1 : 0.85}
+            disabled={selected.size === 0}
+            onPress={confirmDelete}
+            accessibilityRole="button"
+            accessibilityLabel={`删除选中的 ${selected.size} 条记录`}
+          >
+            <Ionicons name="trash-outline" size={14} color={C.white} />
+            <Text style={styles.bulkBtnText}>删除</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       {toast ? (
-        <View style={styles.toast} pointerEvents="none">
+        <View style={[styles.toast, selectMode && styles.toastWithBar]} pointerEvents="none">
           <Text style={styles.toastText}>{toast}</Text>
         </View>
       ) : null}
 
       <Modal
-        visible={!!editing}
+        visible={!!renaming}
         transparent
         animationType="fade"
-        onRequestClose={closeEdit}
+        onRequestClose={closeRename}
       >
         <KeyboardAvoidingView
           style={styles.modalMask}
@@ -468,8 +723,8 @@ function WorkoutListScreen({
               style={styles.deleteRow}
               activeOpacity={0.7}
               onPress={() => {
-                if (editing) onDelete(editing.id);
-                setEditing(null);
+                if (renaming) onDelete(renaming.id);
+                setRenaming(null);
               }}
             >
               <Ionicons name="trash-outline" size={15} color={C.danger} />
@@ -477,10 +732,10 @@ function WorkoutListScreen({
             </TouchableOpacity>
 
             <View style={styles.modalBtns}>
-              <TouchableOpacity style={styles.cancelBtn} activeOpacity={0.85} onPress={closeEdit}>
+              <TouchableOpacity style={styles.cancelBtn} activeOpacity={0.85} onPress={closeRename}>
                 <Text style={styles.cancelText}>取消</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.okBtn} activeOpacity={0.85} onPress={submit}>
+              <TouchableOpacity style={styles.okBtn} activeOpacity={0.85} onPress={submitRename}>
                 <Text style={styles.okText}>保存</Text>
               </TouchableOpacity>
             </View>
@@ -510,7 +765,12 @@ const styles = StyleSheet.create({
     backgroundColor: C.soft,
     alignItems: 'center', justifyContent: 'center',
   },
-  count: { fontSize: 12, color: C.sub },
+  /** 编辑：文字按钮而非图标 —— 「编辑」两个字比铅笔图标更直白 */
+  editBtn: { paddingHorizontal: 4, paddingVertical: 6 },
+  editBtnText: { fontSize: 13, fontWeight: '600', color: C.primary },
+  editBtnTextOff: { color: '#C4C9D2' },
+  headerTextBtn: { paddingHorizontal: 2, paddingVertical: 6, minWidth: 40 },
+  headerTextBtnLabel: { fontSize: 13, color: C.primary, fontWeight: '600' },
 
   /* ---- 搜索栏（复用主页搜索的样式语言） ---- */
   searchField: {
@@ -528,20 +788,29 @@ const styles = StyleSheet.create({
   },
   searchErr: { fontSize: 11, color: C.danger },
 
-  /* ---- 分组标题 ---- */
+  /* ---- 日期分组 ---- */
+  groupWrap: { marginTop: 12 },
   groupHeader: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
-    paddingHorizontal: 4, marginTop: 14, marginBottom: 6,
+    paddingHorizontal: 4, paddingVertical: 6,
   },
   groupTitle: { fontSize: 13, fontWeight: '700', color: C.text },
-  groupCount: { fontSize: 11, color: C.sub },
+  groupCount: { flex: 1, fontSize: 11, color: C.sub },
+  /**
+   * 组内间距。
+   * 之前每条记录直接排在分组容器里、没有任何间距，几条挤在一起像一整块 ——
+   * 这里给 6：比组与组之间的 12 小一档，读起来是「同一天的几条」而不是两坨。
+   */
+  groupBody: { gap: 6 },
 
   list: { flex: 1 },
-  listContent: { paddingHorizontal: 16, paddingBottom: 36, gap: 8 },
+  listContent: { paddingHorizontal: 16, paddingBottom: 36 },
+  /** 编辑模式底部多了操作条，多留出它的高度，否则最后一条被压在下面 */
+  listContentWithBar: { paddingBottom: 96 },
 
   /* ---- 顶部统计 ---- */
   statsCard: {
-    padding: 14, borderRadius: 18, marginBottom: 4,
+    padding: 14, borderRadius: 18,
     backgroundColor: C.cardSoft,
   },
   sumRow: { flexDirection: 'row', alignItems: 'center' },
@@ -571,6 +840,34 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
 
+  /* ---- 累计数据（编辑模式顶部） ---- */
+  totalsCard: {
+    padding: 14, borderRadius: 18,
+    backgroundColor: C.cardSoft,
+  },
+  totalsHead: {
+    flexDirection: 'row', alignItems: 'baseline', gap: 6, marginBottom: 10,
+  },
+  totalsTitle: { fontSize: 12.5, fontWeight: '700', color: C.text },
+  totalsHint: { flex: 1, fontSize: 10, color: C.gray, textAlign: 'right' },
+  totalsRow: {
+    flexDirection: 'row', alignItems: 'center',
+    paddingVertical: 6,
+  },
+  totalsLabel: { flex: 1, fontSize: 11.5, color: C.sub },
+  totalsValueRow: { flexDirection: 'row', alignItems: 'baseline', gap: 3 },
+  totalsValue: {
+    fontSize: 14, fontWeight: '700', color: C.text,
+    fontVariant: ['tabular-nums'],
+  },
+  totalsUnit: { fontSize: 10, color: C.sub },
+  resetBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 5,
+    alignSelf: 'flex-start',
+    marginTop: 8, paddingVertical: 4,
+  },
+  resetText: { fontSize: 11.5, color: C.danger },
+
   /* ---- 记录胶囊 ---- */
   pill: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
@@ -578,11 +875,18 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     backgroundColor: C.soft,
   },
-  dateBox: { width: 42, alignItems: 'center' },
-  dateYear: { fontSize: 9.5, color: C.gray, letterSpacing: 0.3 },
-  dateMD: {
-    fontSize: 13, fontWeight: '700', color: C.text,
-    fontVariant: ['tabular-nums'], marginTop: 1,
+  pillChecked: { backgroundColor: '#E9F0FE' },
+  checkCircle: {
+    width: 20, height: 20, borderRadius: 10,
+    alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1.5, borderColor: '#C6CDDA',
+    backgroundColor: C.white,
+  },
+  checkCircleOn: { backgroundColor: C.primary, borderColor: C.primary },
+  timeBox: { width: 42, alignItems: 'center' },
+  timeText: {
+    fontSize: 12.5, fontWeight: '700', color: C.text,
+    fontVariant: ['tabular-nums'],
   },
 
   pillMain: { flex: 1, gap: 3 },
@@ -605,9 +909,26 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: '#E4EBF8',
   },
 
+  /* ---- 批量操作条 ---- */
+  bulkBar: {
+    position: 'absolute', left: 0, right: 0, bottom: 0,
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    paddingHorizontal: 16, paddingTop: 10, paddingBottom: 18,
+    backgroundColor: C.white,
+    borderTopWidth: 1, borderTopColor: '#EDF1F8',
+  },
+  bulkHint: { flex: 1, fontSize: 11.5, color: C.sub },
+  bulkBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 5,
+    height: 38, paddingHorizontal: 18, borderRadius: 19,
+    backgroundColor: C.danger,
+  },
+  bulkBtnOff: { backgroundColor: '#E4C6C4' },
+  bulkBtnText: { fontSize: 13, fontWeight: '600', color: C.white },
+
   empty: {
     alignItems: 'center', justifyContent: 'center', gap: 8,
-    paddingHorizontal: 40, paddingTop: 60, paddingBottom: 40,
+    paddingHorizontal: 40, paddingTop: 50, paddingBottom: 40,
   },
   emptyTitle: { fontSize: 14, fontWeight: '600', color: C.text, marginTop: 4 },
   emptyText: { fontSize: 12, color: C.sub, textAlign: 'center', lineHeight: 18 },
@@ -617,6 +938,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 11, borderRadius: 12,
     backgroundColor: 'rgba(32,36,49,0.92)',
   },
+  toastWithBar: { bottom: 84 },
   toastText: { fontSize: 11.5, color: C.white, lineHeight: 17, textAlign: 'center' },
 
   modalMask: {

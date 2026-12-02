@@ -43,6 +43,9 @@ import WorkoutListScreen from './src/screens/WorkoutListScreen';
 import {
   loadWorkouts, saveWorkouts, type JumpMode, type Workout,
 } from './src/workout';
+import {
+  EMPTY_TOTALS, applyWorkout, loadTotals, rebuildTotals, saveTotals, type Totals,
+} from './src/totals';
 import ContentScreen from './src/screens/ContentScreen';
 import GrowthScreen from './src/screens/GrowthScreen';
 import GradeMapScreen from './src/screens/GradeMapScreen';
@@ -770,9 +773,31 @@ export default function App() {
    * （一条重复日程有 365 个实例），所以成绩自带日期和名称自成一条。
    */
   const [workouts, setWorkouts] = useState<Workout[]>([]);
+  /**
+   * 累计数据：历史总个数 + 两个标准档位的最高成绩。
+   *
+   * 和 workouts 分开活 —— 删训练记录不会让这里的数字变小，
+   * 只有用户在成绩页编辑模式里明确「清零」才会归零（见 src/totals.ts）。
+   */
+  const [totals, setTotals] = useState<Totals>(EMPTY_TOTALS);
 
   useEffect(() => {
-    void loadWorkouts().then(setWorkouts);
+    void loadWorkouts().then((list) => {
+      setWorkouts(list);
+      /*
+       * 累计数据是这一版才引入的：盘上没有就用现有记录重建一次，
+       * 否则老用户升级上来会看到累计从 0 开始，以为记录被清了。
+       */
+      void loadTotals().then((t) => {
+        if (t) {
+          setTotals(t);
+          return;
+        }
+        const rebuilt = rebuildTotals(list);
+        setTotals(rebuilt);
+        void saveTotals(rebuilt);
+      });
+    });
   }, []);
 
   /** 一次训练保存完：立刻跳成绩页，用户当场就能改名 */
@@ -780,6 +805,13 @@ export default function App() {
     setWorkouts((prev) => {
       const next = [w, ...prev];
       void saveWorkouts(next);
+      return next;
+    });
+
+    // 累计数据只增：这次跳的个数累加进总数，破纪录就更新最高
+    setTotals((prev) => {
+      const next = applyWorkout(prev, w);
+      void saveTotals(next);
       return next;
     });
 
@@ -825,6 +857,25 @@ export default function App() {
       void saveWorkouts(next);
       return next;
     });
+    // 注意：累计数据不动 —— 删记录不等于那几次没跳过
+  }, []);
+
+  /** 批量删除（成绩页编辑模式用） */
+  const deleteWorkouts = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    const drop = new Set(ids);
+    setWorkouts((prev) => {
+      const next = prev.filter((w) => !drop.has(w.id));
+      void saveWorkouts(next);
+      return next;
+    });
+    // 同样不碰 totals：这是产品规则，不是漏写
+  }, []);
+
+  /** 清零累计数据：只在成绩页编辑模式里，用户明确确认后才调 */
+  const resetTotals = useCallback(() => {
+    setTotals(EMPTY_TOTALS);
+    void saveTotals(EMPTY_TOTALS);
   }, []);
 
   const openWorkouts = useCallback(() => {
@@ -1350,6 +1401,9 @@ export default function App() {
               onBack={goBack}
               onRename={renameWorkout}
               onDelete={deleteWorkout}
+              onDeleteMany={deleteWorkouts}
+              totals={totals}
+              onResetTotals={resetTotals}
             />
           </SlideScreen>
       </BlurTargetView>
