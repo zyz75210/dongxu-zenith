@@ -897,14 +897,17 @@ export default function App() {
   }, []);
 
   /**
-   * 首页胶囊的「去训练」——快捷入口，不经过清单页。
+   * 首页胶囊上的那个入口（去训练 / 查看清单）。
    *
-   * 只有一个项时直接开练（保住改造前的两步操作）；
-   * 有多个项时不猜用户想练哪一项，改成打开清单页让他自己挑。
+   * 只有「今天的单项」才直接开跳 —— 和胶囊上的文案是同一套判断：
+   *   历史 / 未来 → 打开清单页（提前练明天、给昨天补一次实时计数都不是本意）
+   *   多个项       → 打开清单页，不替用户猜练哪一项
+   *   今天单项     → 直接进计数页，保住改造前的两步操作
    */
   const startJumpFromSchedule = useCallback((item: Schedule) => {
     const list = resolveItems(item);
-    if (list.length !== 1) {
+    const isToday = item.date === dateKeyOf(new Date());
+    if (list.length !== 1 || !isToday) {
       detailFrom.current = 'main';
       setSelectedId(item.id);
       setPage('detail');

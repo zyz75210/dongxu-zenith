@@ -99,6 +99,12 @@ function DetailScreen({
   const currentIdx = items.findIndex((it) => !isItemDone(it));
 
   const todayKey = dateKeyOf(new Date());
+  /*
+   * 未来的计划：可以看、可以改，但不给开练。
+   * 提前把明天的训练做掉、还把明天的进度记成完成，等于骗自己 ——
+   * 想自由练有训练页的「开始」，不必借一个未来的计划。
+   */
+  const isFuture = item.date > todayKey;
   // 休息日不需要勾选，日期到了就算完成 —— 统一走 isFinished
   const state: CompletionState = isFinished(item, todayKey)
     ? 'done'
@@ -212,24 +218,36 @@ function DetailScreen({
                         <TouchableOpacity
                           style={styles.againBtn}
                           activeOpacity={0.6}
-                          disabled={!trainable}
+                          disabled={!trainable || isFuture}
                           onPress={() => onStartItem?.(item, it)}
                           onLongPress={() => onUndoSet?.(item, it.id)}
                           hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                         >
-                          <Text style={[styles.againText, !trainable && styles.againTextOff]}>
-                            再加一组
+                          <Text
+                            style={[
+                              styles.againText,
+                              (!trainable || isFuture) && styles.againTextOff,
+                            ]}
+                          >
+                            {isFuture ? '到那天再练' : '再加一组'}
                           </Text>
                         </TouchableOpacity>
                       ) : (
                         <TouchableOpacity
-                          style={[styles.trainBtn, !trainable && styles.trainBtnOff]}
+                          style={[styles.trainBtn, (!trainable || isFuture) && styles.trainBtnOff]}
                           /*
                            * 不设 disabled：按钮灰着但还能点，点了给一句解释。
                            * 真正 disabled 的话点下去毫无反应，用户会以为界面卡了。
                            */
-                          activeOpacity={trainable ? 0.85 : 0.6}
+                          activeOpacity={trainable && !isFuture ? 0.85 : 0.6}
                           onPress={() => {
+                            if (isFuture) {
+                              Alert.alert(
+                                '还没到那天',
+                                `${d.getMonth() + 1} 月 ${d.d} 日的计划，到那天再练。想现在就跳，去训练页直接开始就行。`,
+                              );
+                              return;
+                            }
                             if (!trainable) {
                               Alert.alert(
                                 '暂时还不能在这里练',
@@ -240,8 +258,13 @@ function DetailScreen({
                             onStartItem?.(item, it);
                           }}
                         >
-                          <Text style={[styles.trainText, !trainable && styles.trainTextOff]}>
-                            去训练
+                          <Text
+                            style={[
+                              styles.trainText,
+                              (!trainable || isFuture) && styles.trainTextOff,
+                            ]}
+                          >
+                            {isFuture ? '到那天再练' : '去训练'}
                           </Text>
                         </TouchableOpacity>
                       )}

@@ -100,13 +100,19 @@ function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain }: Props
           : 'default';
 
   /*
-   * 「去训练」什么时候关掉：
-   *   1) 本来就不能练（体能/跑步/花样跳/自由跳）；
-   *   2) 清单已经全部练完 —— 都做完了还摆一个「去训练」，等于让用户再练一遍。
-   * 两种情况都变灰，已完成的再加一道删除线，让「这条路已经走完」一眼可见。
+   * 什么时候给「直接开跳」的入口：
+   *   只有「今天 + 单项 + 能练」。
+   *
+   * 历史 / 未来的日程一律改成「查看清单」—— 提前练明天那一场、
+   * 或者给昨天补一次实时计数，都不是用户真正想做的事；
+   * 那两天他要的是「看看当时排了什么、做到哪了」。
+   * 多项也一样：有清单就该进清单页挑一项，不该替他猜。
    */
+  const quickStart = isToday && items.length === 1 && canTrain;
   const allDone = item.completed || progress.allDone;
-  const goDisabled = !canTrain || allDone;
+  // 只有快捷入口才谈「关掉」：今天那一项练完了，再摆「去训练」等于让他重练一遍
+  const goDisabled = quickStart && allDone;
+  const goLabel = quickStart ? '去训练 ›' : '查看清单 ›';
 
   return (
     <TouchableOpacity style={styles.capsule} activeOpacity={0.75} onPress={onPress}>
@@ -133,12 +139,12 @@ function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain }: Props
                 style={[
                   styles.goTrainText,
                   goDisabled && styles.goTrainOff,
-                  // 已完成额外加删除线：灰是「点不动」，划掉才是「这件事已经了结」
-                  allDone && styles.goTrainDone,
+                  // 快捷入口练完了：灰 + 删除线，让「这件事已经了结」一眼可见。
+                  // 查看清单态不加线 —— 那是「还能进去看」，不是「已经结束」。
+                  goDisabled && styles.goTrainDone,
                 ]}
               >
-                {/* 多个项时不写「去训练」：它其实是打开清单让人挑，写成「查看清单」才不骗人 */}
-                {items.length > 1 ? '查看清单 ›' : '去训练 ›'}
+                {goLabel}
               </Text>
             </TouchableOpacity>
           )}
