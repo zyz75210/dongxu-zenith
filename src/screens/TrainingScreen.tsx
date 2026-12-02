@@ -11,13 +11,10 @@ import HeaderCircle from '../components/HeaderCircle';
 import { C } from '../theme';
 import { JUMP_STYLES, type JumpStyle } from '../jumpStyle';
 import {
-  durationWord, MAX_COUNT, MIN_COUNT, MODE_WORD, STANDARD, type JumpMode,
+  MAX_COUNT, MIN_COUNT, STANDARD, type JumpMode,
 } from '../workout';
 import { DEFAULT_VOICE, type VoiceMode } from '../audio';
 import type { Schedule } from '../data';
-import {
-  ITEM_NAME, itemProgress, resolveItems,
-} from '../data';
 
 type MdiName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 
@@ -323,61 +320,35 @@ function TrainingScreen({
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.planList}
           >
-            {todayPlans.map((p) => {
+            {todayPlans.map((p) => (
               /*
-               * 计划里练什么、练多少，现在写在清单项上，不在日程顶层。
-               * 直接读 p.ropeMode 的话，带清单的新日程会显示成空。
+               * 胶囊只装两样东西：时间 + 这条日程的标题。完成就打一个勾。
+               *
+               * 之前还塞了「跳法 / N 项 / 定时跳 1 分钟」，那是把清单里的细节
+               * 摊到了这一行上 —— 一屏本来就有四五颗胶囊，字越多越难扫。
+               * 这些细节在清单页里都有，这里只负责「几点、什么事、做完没」。
                */
-              const list = resolveItems(p);
-              const first = list[0];
-              /*
-               * 这颗胶囊永远可点：点开来是那天的训练清单，不是直接开练。
-               * 清单里就算全是还没做训练页的项目（体能 / 跑步），
-               * 「进去看看排了什么」本身也是有效动作，所以不置灰、不禁用。
-               */
-              const multi = list.length > 1;
-              const styleWord = multi
-                ? `${list.length} 项`
-                : first
-                  ? (first.type === 'rope'
-                    ? (first.jumpStyle === 'alternate' ? '换脚跳' : '并脚跳')
-                    : ITEM_NAME[first.type])
-                  : '';
-              const targetWord = multi
-                ? `完成 ${itemProgress(list).done}`
-                : first?.type === 'rope'
-                  ? `${MODE_WORD[first.ropeMode ?? 'timer']}${
-                    first.ropeTarget
-                      ? ` ${first.ropeMode === 'count'
-                        ? `${first.ropeTarget} 个`
-                        : durationWord(first.ropeTarget)}`
-                      : ''
-                  }`
-                  : (first?.title ?? '');
-              return (
-                <TouchableOpacity
-                  key={p.id}
-                  style={[
-                    styles.planPill,
-                    p.completed && styles.planPillDone,
-                  ]}
-                  activeOpacity={0.8}
-                  onPress={() => onOpenPlan(p)}
+              <TouchableOpacity
+                key={p.id}
+                style={[
+                  styles.planPill,
+                  p.completed && styles.planPillDone,
+                ]}
+                activeOpacity={0.8}
+                onPress={() => onOpenPlan(p)}
+              >
+                <Text style={styles.planTime}>{p.start}</Text>
+                <Text
+                  style={[styles.planTitle, p.completed && styles.planTitleDone]}
+                  numberOfLines={1}
                 >
-                  <Text style={styles.planTime}>{p.start}</Text>
-                  {/*
-                    跳法放在时间后面、训练内容前面。
-                    顺序就是阅读顺序：几点 → 怎么跳（几个项）→ 练什么、练多少。
-                    老数据没存 jumpStyle 时按并脚跳显示（和计数页的兜底一致）。
-                  */}
-                  <Text style={styles.planStyle}>{styleWord}</Text>
-                  <Text style={styles.planMode} numberOfLines={1}>{targetWord}</Text>
-                  {p.completed && (
-                    <Ionicons name="checkmark" size={11} color={C.done} />
-                  )}
-                </TouchableOpacity>
-              );
-            })}
+                  {p.title}
+                </Text>
+                {p.completed && (
+                  <Ionicons name="checkmark" size={12} color={C.done} />
+                )}
+              </TouchableOpacity>
+            ))}
           </ScrollView>
         </View>
       )}
@@ -787,11 +758,16 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   /**
-   * 跳法用次要灰：它和「定时跳 30 秒」都是内容，
-   * 但"怎么跳"是前提、"练多少"是主体，靠明度差分开才不会糊成一句。
+   * 标题是这颗胶囊唯一的主体，所以给它正文色 + 中等字重。
+   * maxWidth 卡住宽度：标题是用户自己起的（可能是「跳绳 + 拉伸 30 分钟」），
+   * 不限制的话一颗胶囊会把整行横向撑开，后面的胶囊全被推出屏幕。
    */
-  planStyle: { fontSize: 11, color: C.sub },
-  planMode: { fontSize: 11, color: C.text, fontWeight: '500' },
+  planTitle: {
+    maxWidth: 132,
+    fontSize: 11, color: C.text, fontWeight: '500',
+  },
+  /** 完成后标题转灰：勾已经说明「做完了」，标题继续用黑字会显得还没结束 */
+  planTitleDone: { color: C.gray },
 
   header: {
     flexDirection: 'row', alignItems: 'center',
