@@ -53,7 +53,20 @@ export default function Collapse({ open, children, style }: Props) {
 
   const onLayout = (e: { nativeEvent: { layout: { height: number } } }) => {
     const nh = Math.round(e.nativeEvent.layout.height);
-    if (nh <= 0) return;
+    if (nh <= 0) {
+      /*
+       * 量到 0 高度：不能就这么放着。
+       * 打开状态却拿不到内容高度时（内容为空、或挂载那一帧父层还没参与布局），
+       * 继续等下去就永远是「高度 0 + 透明」，用户看到的是「点了没反应」。
+       * 这种情况直接进自适应模式并让 p 收敛到 1 —— 宁可少一段展开动画，
+       * 也不能「明明是打开的却看不见」。
+       */
+      if (openRef.current) {
+        setFree(true);
+        p.setValue(1);
+      }
+      return;
+    }
     hRef.current = nh;
     if (!ready) {
       // 第一次量到：先把像素高度填进去，再让 p 从 0 长到 1
@@ -71,6 +84,20 @@ export default function Collapse({ open, children, style }: Props) {
       }).start();
     }
   };
+
+  /**
+   * 兜底：open 为真但一直没量到高度（!ready），到这个点就强制可见。
+   * 没有这条，一次量不到高度就等于永久卡在「展开中」——高度 0、透明度 0，
+   * 界面上什么都看不到，也不会报错，最难排查。
+   */
+  useEffect(() => {
+    if (!open || ready) return undefined;
+    const t = setTimeout(() => {
+      setFree(true);
+      p.setValue(1);
+    }, OPEN_MS + 80);
+    return () => clearTimeout(t);
+  }, [open, ready, p]);
 
   useEffect(() => {
     if (!mounted || !ready) return;

@@ -133,12 +133,14 @@ function HistoryScreen({
   const [openMonths, setOpenMonths] = useState<Set<string>>(() => new Set());
   const [openDays, setOpenDays] = useState<Set<string>>(() => new Set());
 
-  // 首次进来把最近的那个月展开，一眼就能看到内容和折叠效果
+  // 首次进来把最近的那个月展开，顺便把里面的日子也摊开 ——
+  // 只开月、还要再点一次日才能看到日程，等于多一层没必要的操作
   const inited = useRef(false);
   useEffect(() => {
     if (inited.current || months.length === 0) return;
     inited.current = true;
     setOpenMonths(new Set([months[0].key]));
+    setOpenDays(new Set(months[0].days.map((g) => g.key)));
   }, [months]);
 
   /* ---------------- 编辑 / 选择状态 ---------------- */
@@ -165,9 +167,24 @@ function HistoryScreen({
   const allSelected = months.length > 0 && months.every((m) => selMonths.has(m.key));
 
   const toggleMonthOpen = (key: string) => {
+    const willOpen = !openMonths.has(key);
     setOpenMonths((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+    if (!willOpen) return;
+    /*
+     * 展开一个月，把这个月里每一天也一起摊开。
+     * 否则点开月份只看到一排日期胶囊，还得再点一次才见到日程 ——
+     * 「点开这个月」本来就等于「我要看这个月都排了什么」。
+     * 单天仍然可以点箭头收起来。
+     */
+    const mg = months.find((m) => m.key === key);
+    if (!mg) return;
+    setOpenDays((prev) => {
+      const next = new Set(prev);
+      mg.days.forEach((d) => next.add(d.key));
       return next;
     });
   };
