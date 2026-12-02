@@ -1,13 +1,20 @@
 import React, { memo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { C } from '../theme';
-import { Schedule, ScheduleType } from '../data';
+import {
+  Schedule, ScheduleType, canTrainItem, describeItem, itemProgress,
+  normalizeScheduleType, resolveItems,
+} from '../data';
 import { timeToMinutes } from '../utils/date';
+import { useMinuteTick } from '../utils/useMinuteTick';
 import ScheduleStatusPill, { PillState } from './ScheduleStatusPill';
 
-/** 类型中文名：tag 缺失时兜底 */
+/**
+ * 类型中文名。日程只有两类了 —— 具体是跳绳还是体能，看清单项（describeItem）。
+ * 这个表只在「没有清单可读」的兜底场景用（比如休息日）。
+ */
 export const TYPE_NAME: Record<ScheduleType, string> = {
-  rope: '跳绳', fitness: '体能', run: '跑步', rest: '休息',
+  train: '训练', rest: '休息',
 };
 
 type Props = {
@@ -28,17 +35,39 @@ type Props = {
  * 「去训练」入口只在传了 onGoTrain 时显示（主页），历史页不显示。
  */
 function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain }: Props) {
+  // 日程类型只有两类：训练 / 休息。旧数据里的 rope/fitness/run 在这里归一化成 train
+  const kind = normalizeScheduleType(item.type);
   // 休息日是「计划内的不做事」：不需要勾完成，胶囊只作状态标识，不给点击暗示
-  const isRest = item.type === 'rest';
+  const isRest = kind === 'rest';
+
   /*
-   * 「去训练」能不能点：
-   *   只有跳绳、而且训练内容是定时跳或定数跳时才真的能跳。
-   *   体能 / 跑步 / 休息没有对应的计数页；花样跳和自由跳还没做，点了也没反应，
-   *   所以统一显示成灰的、点不动 —— 比弹一个"功能开发中"更诚实，
-   *   因为它本来就不该是这一刻的入口。
+   * 清单：老日程没有 items，由 resolveItems 用顶层字段现场合成一项，
+   * 所以这里永远至少有一项（休息日除外）。
    */
-  const canTrain = item.type === 'rope'
-    && (item.ropeMode === undefined || item.ropeMode === 'timer' || item.ropeMode === 'count');
+  const items = resolveItems(item);
+  const progress = itemProgress(items);
+
+  /*
+   * 「去训练」能不能点：清单里至少有一项能真练（跳绳的定时跳 / 定数跳）。
+   * 体能 / 跑步没有对应的计数页；花样跳和自由跳还没做，点了也没反应，
+   * 所以统一显示成灰的、点不动 —— 比弹一个"功能开发中"更诚实。
+   */
+  const canTrain = items.some(canTrainItem);
+
+  /**
+   * 胶囊上的文案。
+   *
+   * 不再写「训练」两个字 —— 一条日程显示「训练」等于什么都没说。
+   * 单项时直接写这一项是什么（换脚跳 · 30 秒 / 开合跳），
+   * 多项时写「N 项 · 完成 M」，一眼看出这场练到哪了。休息日仍写「休息日」。
+   */
+  const kindLabel = (() => {
+    if (isRest) return '休息日';
+    if (items.length === 0) return TYPE_NAME[kind];
+    if (items.length === 1) return item.completed ? '已完成' : (item.tag || describeItem(items[0]));
+    // 多项：不管整体完成没，都把进度写出来；全完成时已经是 done 态，颜色会说明
+    return `${progress.total} 项 · 完成 ${progress.done}`;
+  })();
 
   /**
    * 今天、这条已经过了结束时间、但还没勾 → 「已过时」。
@@ -47,14 +76,17 @@ function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain }: Props
    * 今天只是「这个时间点过去了」，还剩大半天可以补，用马卡龙黄提醒就够，
    * 用红叉说它失败太重了。
    *
-   * 这里取的是渲染那一刻的时间：进来时算一次，页面放着不动不会自己变黄。
-   * 但用户只要点一下、切个日期、勾一条，就会重算 —— 没必要为它挂一个秒级定时器。
+   * 时间必须跟着钟走：页面开着不动，到了结束时间也要自己变黄。
+   * 下面订阅分钟心跳来触发重渲染；只有「今天 + 没休息 + 没勾完」的条目
+   * 会因为时间推移改外观，别的条目不必跟着每分钟重渲染。
    */
+  const isToday = item.date === todayKey;
+  useMinuteTick(isToday && !isRest && !item.completed);
+
   const nowMinutes = (() => {
     const d = new Date();
     return d.getHours() * 60 + d.getMinutes();
   })();
-  const isToday = item.date === todayKey;
   const timePassed = isToday && nowMinutes >= timeToMinutes(item.end);
 
   const state: PillState = isRest
@@ -70,14 +102,15 @@ function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain }: Props
   /*
    * 「去训练」什么时候关掉：
    *   1) 本来就不能练（体能/跑步/花样跳/自由跳）；
-   *   2) 已经勾完了 —— 练过了还摆一个「去训练」，等于让用户再练一遍。
+   *   2) 清单已经全部练完 —— 都做完了还摆一个「去训练」，等于让用户再练一遍。
    * 两种情况都变灰，已完成的再加一道删除线，让「这条路已经走完」一眼可见。
    */
-  const goDisabled = !canTrain || !!item.completed;
+  const allDone = item.completed || progress.allDone;
+  const goDisabled = !canTrain || allDone;
 
   return (
     <TouchableOpacity style={styles.capsule} activeOpacity={0.75} onPress={onPress}>
-      <View style={[styles.dot, { backgroundColor: C.typeDot[item.type] }]} />
+      <View style={[styles.dot, { backgroundColor: C.typeDot[kind] }]} />
       <View style={styles.body}>
         <Text
           style={[styles.title, !isRest && item.completed && styles.titleDone]}
@@ -101,17 +134,18 @@ function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain }: Props
                   styles.goTrainText,
                   goDisabled && styles.goTrainOff,
                   // 已完成额外加删除线：灰是「点不动」，划掉才是「这件事已经了结」
-                  item.completed && styles.goTrainDone,
+                  allDone && styles.goTrainDone,
                 ]}
               >
-                去训练 ›
+                {/* 多个项时不写「去训练」：它其实是打开清单让人挑，写成「查看清单」才不骗人 */}
+                {items.length > 1 ? '查看清单 ›' : '去训练 ›'}
               </Text>
             </TouchableOpacity>
           )}
         </View>
       </View>
       <ScheduleStatusPill
-        label={isRest ? '休息日' : (item.completed ? '已完成' : (item.tag || TYPE_NAME[item.type]))}
+        label={kindLabel}
         state={state}
         onPress={isRest ? undefined : onToggle}
       />

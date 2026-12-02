@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { C, WEEK_DAYS } from '../theme';
-import { Schedule } from '../data';
+import { Schedule, normalizeScheduleType } from '../data';
 import { dateKeyOf, parseDateKey, timeToMinutes, weekdayIndex } from '../utils/date';
 import ScheduleCapsule from '../components/ScheduleCapsule';
 import Collapse from '../components/Collapse';
@@ -353,7 +353,7 @@ function HistoryScreen({
                               {dg.items.slice(0, 3).map((it) => (
                                 <View
                                   key={it.id}
-                                  style={[styles.dayDot, { backgroundColor: C.typeDot[it.type] }]}
+                                  style={[styles.dayDot, { backgroundColor: C.typeDot[normalizeScheduleType(it.type)] }]}
                                 />
                               ))}
                             </View>

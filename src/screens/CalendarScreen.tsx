@@ -7,12 +7,12 @@ import {
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { C, WEEK_DAYS } from '../theme';
-import { Schedule, ScheduleType } from '../data';
+import { Schedule, ScheduleType, ItemType, ITEM_NAME, normalizeScheduleType } from '../data';
 import {
   buildMonthCells, Cell, completedStreak, dateKey, dateKeyOf, isFinished, parseDateInput, sameDay,
   timeToMinutes, weekdayIndex,
 } from '../utils/date';
-import ScheduleCapsule, { TYPE_NAME } from '../components/ScheduleCapsule';
+import ScheduleCapsule from '../components/ScheduleCapsule';
 import StreakFlame, { streakSubPool } from '../components/StreakFlame';
 import RotatingText from '../components/RotatingText';
 
@@ -812,17 +812,20 @@ function CalendarScreen({
   );
   const dayCount = daySchedules.length;
 
-  // 日期键 → 该日训练类型（去重、按固定顺序），供月历格画圆点
+  // 日期键 → 该日日程类型（去重、按固定顺序），供月历格画圆点
   const dotsByDay = useMemo(() => {
     const map = new Map<string, ScheduleType[]>();
-    // 圆点顺序固定为 跳绳 → 体能 → 跑步 → 休息，休息排最后（它是低饱和灰蓝，放边上不抢眼）
-    const order: ScheduleType[] = ['rope', 'fitness', 'run', 'rest'];
+    // 日程只有两类：训练在前、休息在后（休息是低饱和灰，放边上不抢眼）
+    const order: ScheduleType[] = ['train', 'rest'];
     for (const s of schedules) {
+      // 旧数据里存的是 rope/fitness/run，这里归一化成 train 再画点，
+      // 否则 order.indexOf 找不到会返回 -1，圆点顺序会乱
+      const kind = normalizeScheduleType(s.type);
       const arr = map.get(s.date);
       if (!arr) {
-        map.set(s.date, [s.type]);
-      } else if (!arr.includes(s.type)) {
-        arr.push(s.type);
+        map.set(s.date, [kind]);
+      } else if (!arr.includes(kind)) {
+        arr.push(kind);
         arr.sort((a, b) => order.indexOf(a) - order.indexOf(b));
       }
     }
@@ -1667,10 +1670,16 @@ function CalendarScreen({
           */
           <View style={styles.empty}>
             <View style={styles.emptyTypes}>
-              {(['rope', 'fitness', 'run'] as ScheduleType[]).map((t) => (
+              {/*
+                空态图例：三种运动各一个色点。
+                这里用的是「清单项类型色」(itemDot)，不是日程类型色 ——
+                日程只有训练/休息两色，摆三个会摆不出来；这三个点要表达的是
+                「这 App 能练跳绳、体能、跑步」，属于清单项层面的事。
+              */}
+              {(['rope', 'fitness', 'run'] as ItemType[]).map((t) => (
                 <View key={t} style={styles.emptyType}>
-                  <View style={[styles.emptyTypeDot, { backgroundColor: C.typeDot[t] }]} />
-                  <Text style={styles.emptyTypeText}>{TYPE_NAME[t]}</Text>
+                  <View style={[styles.emptyTypeDot, { backgroundColor: C.itemDot[t] }]} />
+                  <Text style={styles.emptyTypeText}>{ITEM_NAME[t]}</Text>
                 </View>
               ))}
             </View>

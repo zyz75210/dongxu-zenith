@@ -49,10 +49,15 @@ export type Workout = {
    *
    * 从训练页 GO 进来的没有这个字段（那是独立训练，不对应任何计划）；
    * 从日程「去训练 / 开始训练」进来的会带上那条日程的 id，
-   * 保存成绩时顺手把那条日程标成已完成 —— 用户按计划练完了，
+   * 保存成绩时把这次练的组数记回清单 —— 用户按计划练完了，
    * 回来却发现还得手动打个勾，这种事不该发生。
    */
   scheduleId?: string;
+  /**
+   * 这次练的是清单里的哪一项（一条日程可以有多项）。
+   * 有它才知道该给哪项 +1 组；没有则落在第一项上。
+   */
+  itemId?: string;
   /**
    * 本次训练里每个动作问题出现了几次，例如 { handsHigh: 3, kneesBent: 1 }。
    *
@@ -113,6 +118,7 @@ export function createWorkout(input: {
   duration: number;
   target: number;
   scheduleId?: string;
+  itemId?: string;
   posture?: Record<string, number>;
 }): Workout {
   const at = Date.now();

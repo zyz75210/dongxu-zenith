@@ -18,7 +18,7 @@ import {
   keepIssue, pickPosture, readPosture, POSTURE_OK, POSTURE_TEXT,
   type PostureKey, type PostureReadOpts, type PostureSample,
 } from '../posture';
-import { useVoice, type VoiceMode } from '../audio';
+import { useVoice, raceIntroSec, type VoiceMode } from '../audio';
 
 /**
  * 计数页（2a 验证版）。
@@ -335,6 +335,8 @@ type Props = {
    * 从训练页 GO 进来是 undefined —— 那种训练不对应任何计划。
    */
   scheduleId?: string;
+  /** 这次练的是清单里的哪一项：练完只给这一项 +1 组 */
+  itemId?: string;
   /**
    * 状态栏高度。
    * 这一页是全屏铺底的（不套 SafeAreaView），顶部控件得自己避开状态栏，
@@ -431,7 +433,7 @@ const COUNTDOWN_FROM = 3;
 const COUNTDOWN_STEP_MS = 800;
 
 function CountScreen({
-  active, jumpStyle, mode, target, scheduleId, insetTop = 0, history, voice, onExit, onDone,
+  active, jumpStyle, mode, target, scheduleId, itemId, insetTop = 0, history, voice, onExit, onDone,
 }: Props) {
   /** 训练播报：比赛语音 / 亲切语音 */
   const voiceCtl = useVoice();
@@ -1164,6 +1166,20 @@ function CountScreen({
     setPhase(next);
   }, []);
 
+  /**
+   * 真正开跳：由哨声结束那一刻回调进来（比赛）或「开始」念完（亲切）。
+   *
+   * 为什么开跳不放在倒计时的 effect 里：倒计时走完只是「视觉上数到 0」，
+   * 音频可能还没响到哨（解码器启动有快慢）。若在视觉归零时就开计时，
+   * 等于把「等哨」的时间算进成绩，用户听到哨响时已经过去几百毫秒。
+   */
+  const beginRun = useCallback(() => {
+    if (phaseRef.current !== 'countdown') return;
+    runningRef.current = true;
+    lastTickRef.current = Date.now();
+    goto('running');
+  }, [goto]);
+
   /** 开始一次训练：清零 → 3-2-1 → 计数 */
   const start = useCallback(() => {
     // 相机没就绪就别进倒计时，否则数到 0 也没人在看
@@ -1194,30 +1210,31 @@ function CountScreen({
     goto('countdown');
     // 开始播报：比赛语音（MP3）/ 亲切语音（3-2-1）。定数跳没有时长，
     // 开头口令照样播；定时跳的目标秒数决定匹配哪段 MP3。
-    voiceCtlRef.current.startCountdown(voiceRef.current, target);
-  }, [device, hasPermission, resetTrack, goto, target]);
+    voiceCtlRef.current.startCountdown(voiceRef.current, target, beginRun);
+  }, [device, hasPermission, resetTrack, goto, target, beginRun]);
 
   /**
-   * 倒计时推进：每个数字停多久，走完自动开跳。
+   * 倒计时推进：只负责把 3 → 2 → 1 → GO 数完，**不负责开跳**。
    *
-   * 比赛语音模式下，开头口令是"裁判员准备→运动员准备→预备→嘀"（约 7 秒），
-   * 比亲切语音的"3-2-1"（约 2.4 秒）长得多。所以：
-   *   · 亲切：每格 800ms（3 格 ≈ 2.4 秒）
-   *   · 比赛：每格 2333ms（3 格 ≈ 7 秒），让视觉倒计时走完、口令和"嘀"声
-   *     完整播完在同一个时刻 —— 计时正式开始。
+   * 节奏按音频开头长度三等分：
+   *   · 比赛：取该段 MP3 的实测哨声时刻（6.62~6.77 秒），所以 3/2/1 正好压在
+   *     「裁判员准备」「运动员准备」「预备」的节奏上，视觉和声音对得齐；
+   *   · 亲切：3 格 × 800ms = 2.4 秒。
+   *
+   * 数到 0 后**停在这里等**（保持显示 GO）。真正的 goto('running') 由
+   * beginRun 在哨声结束时触发 —— 音频启动慢的那几百毫秒不会被算成训练时间。
    */
   useEffect(() => {
     if (phase !== 'countdown') return;
-    if (countdown <= 0) {
-      runningRef.current = true;
-      lastTickRef.current = Date.now();
-      goto('running');
-      return;
-    }
-    const step = voiceRef.current === 'race' ? 2333 : COUNTDOWN_STEP_MS;
+    // 已经数到 0：原地等哨声，绝不在这里自己开跳
+    if (countdown <= 0) return;
+    const totalMs = voiceRef.current === 'race'
+      ? raceIntroSec(targetRef.current) * 1000
+      : COUNTDOWN_STEP_MS * COUNTDOWN_FROM;
+    const step = totalMs / COUNTDOWN_FROM;
     const t = setTimeout(() => setCountdown((n) => n - 1), step);
     return () => clearTimeout(t);
-  }, [phase, countdown, goto]);
+  }, [phase, countdown]);
 
   /** 计时：running 时每 200ms 累加；定时跳到点自动结束 */
   useEffect(() => {
@@ -1317,11 +1334,12 @@ function CountScreen({
       duration: result.duration,
       target,
       scheduleId,
+      itemId,
       // 本次动作问题的次数一起存下来：结算页当场用，成绩详情以后也能看
       posture: { ...issueCountRef.current },
     });
     onDone?.({ ...w, name: resultName.trim() || w.name });
-  }, [result, mode, jumpStyle, target, scheduleId, resultName, onDone]);
+  }, [result, mode, jumpStyle, target, scheduleId, itemId, resultName, onDone]);
 
   // 告诉识别层当前用的是哪颗摄像头（决定画面要不要镜像）
   useEffect(() => {

@@ -3,14 +3,15 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, { Circle } from 'react-native-svg';
 import { C } from '../theme';
-import { Schedule, ScheduleType } from '../data';
+import { Schedule, ScheduleType, normalizeScheduleType } from '../data';
 import { TYPE_NAME } from '../components/ScheduleCapsule';
 import { dateKeyOf, isFinished } from '../utils/date';
 
 const pad2 = (n: number) => (n < 10 ? `0${n}` : `${n}`);
 
 /** 类型展示的兜底顺序：数量相同的时候按这个排 */
-const TYPES: ScheduleType[] = ['rope', 'fitness', 'run', 'rest'];
+// 日程只有两类。旧数据里的 rope/fitness/run 在计数时归一化成 train（见下）
+const TYPES: ScheduleType[] = ['train', 'rest'];
 
 // 环形进度：外径正好 RING，线宽全部落在里面，不会超出画布
 const RING = 126;
@@ -65,9 +66,14 @@ function ReportScreen({ schedules, visible, initialYm, onBack }: Props) {
     const nowKey = dateKeyOf(new Date());
     const doneCount = rows.filter((s) => isFinished(s, nowKey)).length;
 
-    // 一次遍历把六类的数量数出来，避免每类各扫一遍列表
+    // 一次遍历把数量数出来，避免每类各扫一遍列表。
+    // 旧数据里 type 还是 rope/fitness/run，先归一化成 train 再计数，
+    // 否则 count 里会出现 train 之外的键，下面的 TYPES.map 全都读不到。
     const count: Record<string, number> = {};
-    for (const s of rows) count[s.type] = (count[s.type] ?? 0) + 1;
+    for (const s of rows) {
+      const k = normalizeScheduleType(s.type);
+      count[k] = (count[k] ?? 0) + 1;
+    }
 
     const list = TYPES.map((type, i) => ({
       type,

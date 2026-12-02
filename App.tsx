@@ -5,7 +5,11 @@ import {
 } from 'react-native';
 import { C } from './src/theme';
 import { MOTION } from './src/motion';
-import { initialSchedules, initialProfile, Profile, Schedule, REPEAT_WORD } from './src/data';
+import {
+  initialSchedules, initialProfile, Profile, Schedule, TrainingItem, REPEAT_WORD,
+  bumpItemDone, canTrainItem, normalizeScheduleType, recomputeCompleted, resolveItems,
+  setAllItemsDone, undoItemSet,
+} from './src/data';
 import { loadPersistedData, savePersistedData } from './src/storage';
 import {
   checkNotifyHealth, consumeFreshGrant, deviceBrand, isWithinLeadWindow, needsBatteryHint,
@@ -416,6 +420,8 @@ export default function App() {
       if (p === 'detail') return detailFrom.current;
       // 计数页退出：回它进来时那一页（训练页 → 主界面 / 详情页 → 详情）
       if (p === 'jump') return jumpFromRef.current;
+      // 成绩页：从清单里练完进来的退回清单，方便接着练下一项；其余回主界面
+      if (p === 'workouts') return workoutBackTo.current;
       // 添加页：编辑态退回详情，新建态回主界面（和右上角关闭走同一条路）
       if (p === 'add') return editingId ? 'detail' : 'main';
       // 设置页可能从日历首页的齿轮进，也可能从"我的"进，各回各家
@@ -535,9 +541,12 @@ export default function App() {
         else bumpReminders();
       });
     }
-    // 编辑分支：只覆盖草稿里的字段，id 和 completed 原样保留（改个标题不该把打卡记录清掉）
+    // 编辑分支：只覆盖草稿里的字段，id 原样保留（改个标题不该把打卡记录清掉）
     if (editingId) {
-      setSchedules((list) => list.map((s) => (s.id === editingId ? { ...s, ...draft } : s)));
+      setSchedules((list) => list.map((s) => (
+        // 清单改了要重算 completed：给已完成的日程又加一项，它就不该还是「已完成」
+        s.id === editingId ? recomputeCompleted({ ...s, ...draft }) : s
+      )));
       setJumpDate(parseDateKey(draft.date));
       setEditingId(null);
       setPage('detail');        // 改完回详情页，能立刻看到新内容
@@ -649,12 +658,25 @@ export default function App() {
   const toggleComplete = useCallback((id: string) => {
     const cur = latest.current.schedules.find((s) => s.id === id);
     // 休息日没有「完成 / 取消完成」这回事：日期到了自动算完成，不再给用户翻来翻去
-    if (!cur || cur.type === 'rest') return;
+    if (!cur || normalizeScheduleType(cur.type) === 'rest') return;
     // 只在"未完成 → 完成"这一下给触感，取消完成不震（避免噪音）
-    if (!cur.completed) completeTick();
+    const nextDone = !cur.completed;
+    if (nextDone) completeTick();
+    /*
+     * 走 setAllItemsDone 而不是只翻 completed：
+     * 清单里的 doneSets 才是状态源，只改 completed 会出现
+     * 「显示已完成，但三项都写着 0/2 组」这种自相矛盾的样子。
+     */
     setSchedules((list) =>
-      list.map((s) => (s.id === id ? { ...s, completed: !s.completed } : s)),
+      list.map((s) => (s.id === id ? setAllItemsDone(s, nextDone) : s)),
     );
+  }, []);
+
+  /** 长按清单里已完成的一项：撤销一组（减到 0 就回到未开始） */
+  const undoSetOf = useCallback((schedule: Schedule, itemId: string) => {
+    setSchedules((list) => (
+      list.map((s) => (s.id === schedule.id ? undoItemSet(s, itemId) : s))
+    ));
   }, []);
 
   // 日期选择器放在最外层渲染，这样浮层能盖住底部导航和状态栏
@@ -711,8 +733,10 @@ export default function App() {
    */
   const [jump, setJump] = useState<{
     style: JumpStyle; mode: JumpMode; target: number;
-    /** 从日程进来的话，记下那条日程 —— 保存成绩时要给它打勾 */
+    /** 从日程进来的话，记下那条日程 —— 保存成绩时要给它的清单回写进度 */
     scheduleId?: string;
+    /** 具体是哪一项：多项目清单里只给这一项 +1 组 */
+    itemId?: string;
     /** 播报模式：比赛语音 / 亲切语音 */
     voice: VoiceMode;
   }>({ style: 'together', mode: 'timer', target: 30, voice: DEFAULT_VOICE });
@@ -722,15 +746,21 @@ export default function App() {
    * 退出应该回详情页 —— 让人跳完还能接着看这条计划。
    */
   const jumpFromRef = useRef<Page>('main');
+  /**
+   * 成绩页退出去哪。
+   * 从清单里练完一项 → 退回清单，接着练下一项；
+   * 从训练页/设置里的「历史成绩」进来 → 回主界面。
+   */
+  const workoutBackTo = useRef<Page>('main');
 
   const startJump = useCallback((p: {
     style: JumpStyle; mode: JumpMode; target: number;
     voice: VoiceMode;
   }) => {
     jumpFromRef.current = 'main';
-    // 训练页 GO 是独立训练，不挂任何日程 —— 这里必须显式不带 scheduleId，
-    // 否则上一次从日程进来的 id 会残留下来，把别的日程误标成完成
-    setJump({ ...p, scheduleId: undefined });
+    // 训练页 GO 是独立训练，不挂任何日程 —— 这里必须显式清掉 scheduleId / itemId，
+    // 否则上一次从清单进来的 id 会残留下来，把别的日程误记一组
+    setJump({ ...p, scheduleId: undefined, itemId: undefined });
     setPage('jump');
   }, []);
 
@@ -754,24 +784,31 @@ export default function App() {
     });
 
     /*
-     * 从日程进来的训练：把那条日程标成已完成。
+     * 从日程进来的训练：把这次的进度记回清单。
      *
-     * 只做「设为完成」，不做「切换」——
-     * 用户刚练完，本来就已经完成过的再跳一次，不该被取消完成。
-     * 休息日没有完成状态，也跳过。
+     * 两种回写：
+     * - 带 itemId（从清单某一项进去的）→ 那一项 doneSets +1，其余不动
+     * - 不带 itemId（首页胶囊的快捷入口）→ 落在第一项上，行为跟改造前一致
+     * 都是「只加不减」：重复练同一项是加练，不该把已完成又撤销回去。
      */
     if (w.scheduleId) {
       const target = w.scheduleId;
       const cur = latest.current.schedules.find((s) => s.id === target);
-      if (cur && cur.type !== 'rest' && !cur.completed) {
-        completeTick();
-        setSchedules((list) => (
-          list.map((s) => (s.id === target ? { ...s, completed: true } : s))
-        ));
+      if (cur && normalizeScheduleType(cur.type) !== 'rest') {
+        const itemId = w.itemId ?? resolveItems(cur)[0]?.id;
+        if (itemId) {
+          const wasDone = !!cur.completed;
+          setSchedules((list) => (
+            list.map((s) => (s.id === target ? bumpItemDone(s, itemId) : s))
+          ));
+          if (!wasDone) completeTick();
+        }
       }
     }
 
     setPage('workouts');
+    // 从清单里练完的，看完成绩退回清单 —— 接着练下一项才是自然的下一步
+    workoutBackTo.current = jumpFromRef.current === 'detail' ? 'detail' : 'main';
   }, []);
 
   const renameWorkout = useCallback((id: string, name: string) => {
@@ -790,7 +827,10 @@ export default function App() {
     });
   }, []);
 
-  const openWorkouts = useCallback(() => setPage('workouts'), []);
+  const openWorkouts = useCallback(() => {
+    workoutBackTo.current = 'main';
+    setPage('workouts');
+  }, []);
 
   /**
    * 今天有哪些跳绳计划 —— 训练页顶部那条胶囊带用。
@@ -809,7 +849,7 @@ export default function App() {
   const todayPlans = useMemo(() => {
     const key = dateKeyOf(new Date());
     return schedules
-      .filter((s) => s.date === key && s.type === 'rope')
+      .filter((s) => s.date === key && normalizeScheduleType(s.type) === 'train')
       .sort((a, b) => {
         const doneA = a.completed ? 1 : 0;
         const doneB = b.completed ? 1 : 0;
@@ -819,25 +859,29 @@ export default function App() {
   }, [schedules]);
 
   /**
-   * 从一条日程直接进计数页。
+   * 从清单里的某一项进计数页。
    *
-   * 计划里定好了「练什么」和「练多少」（定时跳存分钟、定数跳存个数），
-   * 这里直接换算成计数页要的目标值带过去 —— 用户点完就走，不用再选一遍。
+   * `schedule` 只负责归属（跳完把进度写回哪条日程），
+   * `it` 负责练什么、练多少 —— 一项一个目标，不再共用日程顶层的字段。
    *
-   * 只有跳绳 + 定时跳/定数跳能跳：
-   *   体能、跑步没有对应的计数页；花样跳、自由跳还没做。
-   *   这两种情况按钮本身已经是灰的、点不动，这里的 return 只是兜底。
+   * 只有跳绳 + 定时跳/定数跳能跳：体能、跑步没有计数页，
+   * 花样跳、自由跳还没做。按钮本身已是灰的，这里只是兜底。
    */
-  const startJumpFromSchedule = useCallback((item: Schedule, from: Page = 'main') => {
-    if (item.type !== 'rope') return;
-    const mode = item.ropeMode ?? 'timer';
+  const startJumpItem = useCallback((
+    schedule: Schedule,
+    it: TrainingItem,
+    from: Page = 'detail',
+  ) => {
+    if (!canTrainItem(it)) return;
+    const mode = it.ropeMode ?? 'timer';
     if (mode !== 'timer' && mode !== 'count') return;
     jumpFromRef.current = from;
     setJump({
-      // 计划里定好跳法了就用它的；老数据没有就按并脚跳算
-      style: item.jumpStyle ?? 'together',
-      // 带上这条日程的 id：跳完保存时给它打勾
-      scheduleId: item.id,
+      // 项里定好跳法了就用它的；老数据没有就按并脚跳算
+      style: it.jumpStyle ?? 'together',
+      scheduleId: schedule.id,
+      // 带上项的 id：练完只给这一项 +1 组，不会把整条日程拍成完成
+      itemId: it.id,
       mode,
       /*
        * ropeTarget 存的就是计数页要的最终单位：
@@ -846,11 +890,28 @@ export default function App() {
        * 这里千万不能再乘 60 —— 之前乘过一次，1 分钟的计划进去变成 60 分钟。
        * 兜底值取标准档（并脚跳 1 分钟 / 300 个），老数据没存目标时不会离谱。
        */
-      target: item.ropeTarget ?? (mode === 'timer' ? 60 : 300),
+      target: it.ropeTarget ?? (mode === 'timer' ? 60 : 300),
       voice: DEFAULT_VOICE,
     });
     setPage('jump');
   }, []);
+
+  /**
+   * 首页胶囊的「去训练」——快捷入口，不经过清单页。
+   *
+   * 只有一个项时直接开练（保住改造前的两步操作）；
+   * 有多个项时不猜用户想练哪一项，改成打开清单页让他自己挑。
+   */
+  const startJumpFromSchedule = useCallback((item: Schedule) => {
+    const list = resolveItems(item);
+    if (list.length !== 1) {
+      detailFrom.current = 'main';
+      setSelectedId(item.id);
+      setPage('detail');
+      return;
+    }
+    startJumpItem(item, list[0], 'main');
+  }, [startJumpItem]);
 
   /** 打开时长面板：current 是秒，onPick 回传的也是秒 */
   const openDurationPicker = useCallback((
@@ -1222,7 +1283,8 @@ export default function App() {
               onDelete={deleteSchedule}
               onDeleteSeries={deleteSeries}
               onToggleComplete={toggleComplete}
-              onStartTraining={(item) => startJumpFromSchedule(item, 'detail')}
+              onStartItem={(s, it) => startJumpItem(s, it, 'detail')}
+              onUndoSet={undoSetOf}
             />
           </SlideScreen>
 
@@ -1262,6 +1324,7 @@ export default function App() {
               mode={jump.mode}
               target={jump.target}
               scheduleId={jump.scheduleId}
+              itemId={jump.itemId}
               voice={jump.voice}
               onExit={goBack}
               onDone={finishWorkout}

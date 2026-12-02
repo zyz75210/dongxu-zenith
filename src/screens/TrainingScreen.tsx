@@ -15,6 +15,9 @@ import {
 } from '../workout';
 import { DEFAULT_VOICE, type VoiceMode } from '../audio';
 import type { Schedule } from '../data';
+import {
+  ITEM_NAME, canTrainItem, itemProgress, resolveItems,
+} from '../data';
 
 type MdiName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 
@@ -321,11 +324,33 @@ function TrainingScreen({
             contentContainerStyle={styles.planList}
           >
             {todayPlans.map((p) => {
-              const m = p.ropeMode ?? 'timer';
-              const ready = m === 'timer' || m === 'count';
-              const target = p.ropeTarget
-                ? (m === 'timer' ? durationWord(p.ropeTarget) : `${p.ropeTarget} 个`)
-                : '';
+              /*
+               * 计划里练什么、练多少，现在写在清单项上，不在日程顶层。
+               * 直接读 p.ropeMode 的话，带清单的新日程会显示成空。
+               */
+              const list = resolveItems(p);
+              const first = list[0];
+              // 有任意一项能练就算「可点」：首项是体能、第二项是跳绳时也能进去
+              const ready = list.some(canTrainItem);
+              const multi = list.length > 1;
+              const styleWord = multi
+                ? `${list.length} 项`
+                : first
+                  ? (first.type === 'rope'
+                    ? (first.jumpStyle === 'alternate' ? '换脚跳' : '并脚跳')
+                    : ITEM_NAME[first.type])
+                  : '';
+              const targetWord = multi
+                ? `完成 ${itemProgress(list).done}`
+                : first?.type === 'rope'
+                  ? `${MODE_WORD[first.ropeMode ?? 'timer']}${
+                    first.ropeTarget
+                      ? ` ${first.ropeMode === 'count'
+                        ? `${first.ropeTarget} 个`
+                        : durationWord(first.ropeTarget)}`
+                      : ''
+                  }`
+                  : (first?.title ?? '');
               return (
                 <TouchableOpacity
                   key={p.id}
@@ -341,15 +366,11 @@ function TrainingScreen({
                   <Text style={styles.planTime}>{p.start}</Text>
                   {/*
                     跳法放在时间后面、训练内容前面。
-                    顺序就是阅读顺序：几点 → 怎么跳 → 练什么、练多少。
+                    顺序就是阅读顺序：几点 → 怎么跳（几个项）→ 练什么、练多少。
                     老数据没存 jumpStyle 时按并脚跳显示（和计数页的兜底一致）。
                   */}
-                  <Text style={styles.planStyle}>
-                    {p.jumpStyle === 'alternate' ? '换脚跳' : '并脚跳'}
-                  </Text>
-                  <Text style={styles.planMode} numberOfLines={1}>
-                    {MODE_WORD[m]}{target ? ` ${target}` : ''}
-                  </Text>
+                  <Text style={styles.planStyle}>{styleWord}</Text>
+                  <Text style={styles.planMode} numberOfLines={1}>{targetWord}</Text>
                   {p.completed && (
                     <Ionicons name="checkmark" size={11} color={C.done} />
                   )}
