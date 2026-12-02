@@ -88,7 +88,7 @@ const QUICK_PRESET_MINUTES = 3;
  */
 const WARM_ITEM: Schedule = {
   id: '__warm__', date: '2026-01-01', title: '',
-  start: '09:00', end: '10:00', type: 'rope', remind: false,
+  start: '09:00', end: '10:00', type: 'train', remind: false,
 };
 
 export default function App() {
@@ -910,20 +910,13 @@ export default function App() {
   }, []);
 
   /**
-   * 训练页「今日」胶囊的入口：这里是**快速开始**，语义和首页不同。
-   * 单项且能练就直接开跳（用户点这颗胶囊就是想马上练），
-   * 其余情况进清单页让他自己挑。
+   * 训练页「今日」胶囊：打开那天的训练清单，和首页胶囊走同一条路。
+   *
+   * 之前这里是「快速开始」——单项就直接进计数页。但训练页那颗胶囊显示的是
+   * 一条日程（可能含多项），点一下直接开练等于替用户猜了「练哪一项」；
+   * 而且它和首页胶囊同样是「一条日程」，行为不该两样。统一进清单页，
+   * 要练哪项在清单里点。
    */
-  const startJumpFromSchedule = useCallback((item: Schedule, from: Page = 'training') => {
-    const list = resolveItems(item);
-    const isToday = item.date === dateKeyOf(new Date());
-    if (list.length !== 1 || !isToday) {
-      openChecklist(item, from);
-      return;
-    }
-    startJumpItem(item, list[0], from);
-  }, [startJumpItem, openChecklist]);
-
   /** 打开时长面板：current 是秒，onPick 回传的也是秒 */
   const openDurationPicker = useCallback((
     current: number,
@@ -1103,13 +1096,16 @@ export default function App() {
           <TabPane key={k} active={tab === k}>
             {k === 'train' ? (
               // 训练页整屏固定，不滚动：一进来就是训练面板本身
+              // 今日胶囊 → 打开那天的训练清单。传 'main' 是因为训练页在 main 的 train
+              // 标签下，返回时会原样停在训练页；别传 Page 里没有的值（比如 'training'），
+              // 否则返回时 setPage 落到不存在的页面，表现就是整屏卡死。
               <TrainingScreen
                 active={tab === 'train'}
                 onEditDuration={openDurationPicker}
                 onStartJump={startJump}
                 onOpenWorkouts={openWorkouts}
                 todayPlans={todayPlans}
-                onOpenPlan={startJumpFromSchedule}
+                onOpenPlan={(p) => openChecklist(p, 'main')}
               />
             ) : k === 'content' ? (
               // 内容库：段位大卡 → 段位地图，底部留白给后续板块

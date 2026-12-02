@@ -29,16 +29,29 @@ export type LoadedData = {
   profile: Profile;
 };
 
-const SCHEDULE_TYPES: readonly ScheduleType[] = [
-  'rope', 'fitness', 'run', 'rest',
+/**
+ * 读盘时认得的类型值。
+ *
+ * 必须同时包含**新值**（train / rest）和**历史值**（rope / fitness / run）：
+ * 老用户盘上存的还是旧值，如果这里只留新值，他们的日程会在读盘时被整条丢掉
+ * （parseSchedule 认不出来就返回 null）。旧值读进来之后由
+ * normalizeScheduleType 在内存里归一成 train，但不改写盘上的原值。
+ */
+const SCHEDULE_TYPES: readonly string[] = [
+  'train', 'rest',
+  'rope', 'fitness', 'run',
 ];
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+/**
+ * 类型守卫。注意：这里放行旧值，所以返回 true 不代表它一定等于
+ * ScheduleType 里的某个新值 —— 调用方拿到后必须过一遍 normalizeScheduleType。
+ */
 function isScheduleType(v: unknown): v is ScheduleType {
-  return typeof v === 'string' && (SCHEDULE_TYPES as readonly string[]).includes(v);
+  return typeof v === 'string' && SCHEDULE_TYPES.includes(v);
 }
 
 /** 把一条读回来的数据规整成 Schedule；认不出来就丢掉，不让脏数据进内存。 */

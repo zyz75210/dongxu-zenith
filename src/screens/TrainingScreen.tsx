@@ -16,7 +16,7 @@ import {
 import { DEFAULT_VOICE, type VoiceMode } from '../audio';
 import type { Schedule } from '../data';
 import {
-  ITEM_NAME, canTrainItem, itemProgress, resolveItems,
+  ITEM_NAME, itemProgress, resolveItems,
 } from '../data';
 
 type MdiName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
@@ -125,7 +125,7 @@ type Props = {
   onOpenWorkouts: () => void;
   /** 今天还没完成的跳绳计划：顶上那条胶囊带 */
   todayPlans: Schedule[];
-  /** 点计划胶囊：直接把这条计划的目标带进计数页 */
+  /** 点计划胶囊：打开这条计划的训练清单页（练习哪项在清单里点） */
   onOpenPlan: (plan: Schedule) => void;
 };
 
@@ -330,8 +330,11 @@ function TrainingScreen({
                */
               const list = resolveItems(p);
               const first = list[0];
-              // 有任意一项能练就算「可点」：首项是体能、第二项是跳绳时也能进去
-              const ready = list.some(canTrainItem);
+              /*
+               * 这颗胶囊永远可点：点开来是那天的训练清单，不是直接开练。
+               * 清单里就算全是还没做训练页的项目（体能 / 跑步），
+               * 「进去看看排了什么」本身也是有效动作，所以不置灰、不禁用。
+               */
               const multi = list.length > 1;
               const styleWord = multi
                 ? `${list.length} 项`
@@ -356,11 +359,9 @@ function TrainingScreen({
                   key={p.id}
                   style={[
                     styles.planPill,
-                    !ready && styles.planPillOff,
                     p.completed && styles.planPillDone,
                   ]}
-                  activeOpacity={ready ? 0.8 : 1}
-                  disabled={!ready}
+                  activeOpacity={0.8}
                   onPress={() => onOpenPlan(p)}
                 >
                   <Text style={styles.planTime}>{p.start}</Text>
@@ -780,7 +781,6 @@ const styles = StyleSheet.create({
     height: 26, paddingHorizontal: 9, borderRadius: 13,
     backgroundColor: C.soft,
   },
-  planPillOff: { opacity: 0.45 },
   planPillDone: { backgroundColor: '#EFF8F2' },
   planTime: {
     fontSize: 10.5, color: C.gray,
@@ -939,7 +939,9 @@ const styles = StyleSheet.create({
   countDialogWrap: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 
   menuWrap: {
-    ...StyleSheet.absoluteFillObject,
+    // 直接写绝对铺满：新版 RN 的类型里 absoluteFillObject 已经不在 StyleSheet 上了，
+    // 抄纸面写法反而会在类型检查里报"不存在"
+    position: 'absolute', top: 0, right: 0, bottom: 0, left: 0,
     alignItems: 'flex-end',
     paddingTop: 92,
     paddingRight: 20,

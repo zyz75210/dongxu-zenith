@@ -111,6 +111,10 @@ function footLift(lm: any[], prev: {
   torso: number;
   gL: number;
   gR: number;
+  gH: number;
+  aLy: number;
+  aRy: number;
+  legMax: number;
 }) {
   const vis = (i: number, j: number) =>
     ((lm[i].visibility ?? 1) + (lm[j].visibility ?? 1)) / 2;
@@ -1363,6 +1367,14 @@ function CountScreen({
   /** 最后 5 秒变红 —— 这时候人一般在硬撑，需要一个明确的"要到点了" */
   const urgent = mode === 'timer' && phase === 'running' && remain <= 5;
 
+  /*
+   * 相机还没就绪（没设备 / 没权限）。
+   * 必须声明在这里：下面 statusWarn / statusText 都要读它，
+   * 声明在使用之后会触发 TDZ（Cannot access before initialization），
+   * 整页直接崩 —— 这就是进计数页卡死的那一个。
+   */
+  const notReady = !device || !hasPermission;
+
   const statusOk = detected && phase === 'running';
   const statusWarn = !notReady && !detected;
 
@@ -1425,8 +1437,6 @@ function CountScreen({
     voiceCtlRef.current.stopAll();
     onExit();
   };
-
-  const notReady = !device || !hasPermission;
 
   /**
    * 顶部留白：只留出状态栏那一条，比之前贴着顶。

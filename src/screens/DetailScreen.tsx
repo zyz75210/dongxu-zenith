@@ -252,7 +252,7 @@ function DetailScreen({
                             if (isFuture) {
                               Alert.alert(
                                 '还没到那天',
-                                `${d.getMonth() + 1} 月 ${d.d} 日的计划，到那天再练。想现在就跳，去训练页直接开始就行。`,
+                                `${d.m + 1} 月 ${d.d} 日的计划，到那天再练。想现在就跳，去训练页直接开始就行。`,
                               );
                               return;
                             }
