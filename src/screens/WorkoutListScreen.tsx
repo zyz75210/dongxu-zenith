@@ -444,6 +444,11 @@ function WorkoutListScreen({
           >
             <Ionicons name="search" size={18} color={C.text} />
           </TouchableOpacity>
+          {/*
+            「编辑」常驻可点，不因为没有记录就变灰。
+            没记录时进去仍然有意义 —— 那一屏能看到累计数据、也能清零，
+            而变灰只是一个说不清原因的"点不动"。
+          */}
           <TouchableOpacity
             style={styles.editBtn}
             activeOpacity={0.7}
@@ -451,11 +456,8 @@ function WorkoutListScreen({
             hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
             accessibilityRole="button"
             accessibilityLabel="编辑，批量删除训练记录"
-            disabled={workouts.length === 0}
           >
-            <Text style={[styles.editBtnText, workouts.length === 0 && styles.editBtnTextOff]}>
-              编辑
-            </Text>
+            <Text style={styles.editBtnText}>编辑</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -768,7 +770,6 @@ const styles = StyleSheet.create({
   /** 编辑：文字按钮而非图标 —— 「编辑」两个字比铅笔图标更直白 */
   editBtn: { paddingHorizontal: 4, paddingVertical: 6 },
   editBtnText: { fontSize: 13, fontWeight: '600', color: C.primary },
-  editBtnTextOff: { color: '#C4C9D2' },
   headerTextBtn: { paddingHorizontal: 2, paddingVertical: 6, minWidth: 40 },
   headerTextBtnLabel: { fontSize: 13, color: C.primary, fontWeight: '600' },
 
