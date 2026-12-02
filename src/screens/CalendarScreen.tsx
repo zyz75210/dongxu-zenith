@@ -43,7 +43,7 @@ type Props = {
   onOpenHistory: () => void;
   /** 头像 uri：改过资料后首页一起更新 */
   avatar?: string;
-  /** 点卡片「去训练」入口：直接进计数页，带上这条计划定好的项目和目标 */
+  /** 点卡片「查看清单」入口：打开这条日程的训练清单页 */
   onGoTrain?: (item: Schedule) => void;
   /** 点数据条右侧的本月进度：进数据报告页看完整统计，并把选中的月份带过去 */
   onOpenReport?: (ym?: { y: number; m: number }) => void;

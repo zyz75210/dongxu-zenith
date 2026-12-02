@@ -897,24 +897,32 @@ export default function App() {
   }, []);
 
   /**
-   * 首页胶囊上的那个入口（去训练 / 查看清单）。
+   * 首页胶囊右侧入口：**永远是打开清单页**，不再区分今天 / 历史 / 未来、单项 / 多项。
    *
-   * 只有「今天的单项」才直接开跳 —— 和胶囊上的文案是同一套判断：
-   *   历史 / 未来 → 打开清单页（提前练明天、给昨天补一次实时计数都不是本意）
-   *   多个项       → 打开清单页，不替用户猜练哪一项
-   *   今天单项     → 直接进计数页，保住改造前的两步操作
+   * 之前给「今天 + 单项」留过一个直接开跳的快捷分支，但它和左边整条点击打架：
+   * 同一行点左边是看清单、点右边是开练，用户分不清哪条路是「进去看计划」；
+   * 而清单页里每一项本来就有自己的「去训练」，从清单进只多一步、清楚得多。
    */
-  const startJumpFromSchedule = useCallback((item: Schedule) => {
+  const openChecklist = useCallback((item: Schedule, from: Page = 'main') => {
+    detailFrom.current = from;
+    setSelectedId(item.id);
+    setPage('detail');
+  }, []);
+
+  /**
+   * 训练页「今日」胶囊的入口：这里是**快速开始**，语义和首页不同。
+   * 单项且能练就直接开跳（用户点这颗胶囊就是想马上练），
+   * 其余情况进清单页让他自己挑。
+   */
+  const startJumpFromSchedule = useCallback((item: Schedule, from: Page = 'training') => {
     const list = resolveItems(item);
     const isToday = item.date === dateKeyOf(new Date());
     if (list.length !== 1 || !isToday) {
-      detailFrom.current = 'main';
-      setSelectedId(item.id);
-      setPage('detail');
+      openChecklist(item, from);
       return;
     }
-    startJumpItem(item, list[0], 'main');
-  }, [startJumpItem]);
+    startJumpItem(item, list[0], from);
+  }, [startJumpItem, openChecklist]);
 
   /** 打开时长面板：current 是秒，onPick 回传的也是秒 */
   const openDurationPicker = useCallback((
@@ -1083,7 +1091,7 @@ export default function App() {
             onOpenSettings={openSettings}
             onOpenHistory={openHistoryFromMain}
             avatar={profile.avatar}
-            onGoTrain={startJumpFromSchedule}
+            onGoTrain={(item) => openChecklist(item, 'main')}
             onAddAt={openAddAt}
             onOpenReport={openReportFromMain}
             onAddQuick={openAddQuick}

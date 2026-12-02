@@ -2,7 +2,7 @@ import React, { memo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { C } from '../theme';
 import {
-  Schedule, ScheduleType, canTrainItem, describeItem, itemProgress,
+  Schedule, ScheduleType, describeItem, itemProgress,
   normalizeScheduleType, resolveItems,
 } from '../data';
 import { timeToMinutes } from '../utils/date';
@@ -25,14 +25,14 @@ type Props = {
   onPress: () => void;
   /** 点右侧类型胶囊：切换完成状态 */
   onToggle: () => void;
-  /** 可选：点「去训练」入口（仅主页当天列表传，历史页不传就不显示） */
+  /** 可选：点「查看清单」入口（仅主页当天列表传，历史页不传就不显示） */
   onGoTrain?: (item: Schedule) => void;
 };
 
 /**
  * 日程胶囊 —— 主页当天列表和历史日程共用同一个组件，
  * 这样两处的圆角、内边距、字号、状态胶囊完全一致（改一处两边同步）。
- * 「去训练」入口只在传了 onGoTrain 时显示（主页），历史页不显示。
+ * 「查看清单」入口只在传了 onGoTrain 时显示（主页），历史页不显示。
  */
 function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain }: Props) {
   // 日程类型只有两类：训练 / 休息。旧数据里的 rope/fitness/run 在这里归一化成 train
@@ -46,13 +46,6 @@ function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain }: Props
    */
   const items = resolveItems(item);
   const progress = itemProgress(items);
-
-  /*
-   * 「去训练」能不能点：清单里至少有一项能真练（跳绳的定时跳 / 定数跳）。
-   * 体能 / 跑步没有对应的计数页；花样跳和自由跳还没做，点了也没反应，
-   * 所以统一显示成灰的、点不动 —— 比弹一个"功能开发中"更诚实。
-   */
-  const canTrain = items.some(canTrainItem);
 
   /**
    * 胶囊上的文案。
@@ -100,19 +93,15 @@ function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain }: Props
           : 'default';
 
   /*
-   * 什么时候给「直接开跳」的入口：
-   *   只有「今天 + 单项 + 能练」。
+   * 右侧入口统一是「查看清单」——不管今天 / 历史 / 未来、单项还是多项。
    *
-   * 历史 / 未来的日程一律改成「查看清单」—— 提前练明天那一场、
-   * 或者给昨天补一次实时计数，都不是用户真正想做的事；
-   * 那两天他要的是「看看当时排了什么、做到哪了」。
-   * 多项也一样：有清单就该进清单页挑一项，不该替他猜。
+   * 之前给「今天 + 单项」留过一个直接开练的快捷入口，但它和左边的整条点击冲突：
+   * 同一行里点左边是看清单、点右边是开练，用户分不清哪个才是「进去看计划」，
+   * 而且清单页本身每项都有独立入口，从清单进只多一步、却清楚得多。
+   *
+   * 也不做禁用：哪怕清单里全是还没做训练页的项目（体能 / 跑步），
+   * 「进去看看排了什么、做到哪了」本身就是有效需求。
    */
-  const quickStart = isToday && items.length === 1 && canTrain;
-  const allDone = item.completed || progress.allDone;
-  // 只有快捷入口才谈「关掉」：今天那一项练完了，再摆「去训练」等于让他重练一遍
-  const goDisabled = quickStart && allDone;
-  const goLabel = quickStart ? '去训练 ›' : '查看清单 ›';
 
   return (
     <TouchableOpacity style={styles.capsule} activeOpacity={0.75} onPress={onPress}>
@@ -126,26 +115,17 @@ function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain }: Props
         </Text>
         <View style={styles.metaRow}>
           <Text style={styles.time}>{item.start} — {item.end}</Text>
-          {/* 休息日不该出现「去训练」入口，那和这天的安排是矛盾的 */}
+          {/* 休息日不该出现入口，那和这天的安排是矛盾的 */}
           {onGoTrain && !isRest && (
             <TouchableOpacity
               style={styles.goTrain}
-              activeOpacity={goDisabled ? 1 : 0.6}
-              disabled={goDisabled}
+              activeOpacity={0.6}
               onPress={() => onGoTrain(item)}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={`查看${item.title}的训练清单`}
             >
-              <Text
-                style={[
-                  styles.goTrainText,
-                  goDisabled && styles.goTrainOff,
-                  // 快捷入口练完了：灰 + 删除线，让「这件事已经了结」一眼可见。
-                  // 查看清单态不加线 —— 那是「还能进去看」，不是「已经结束」。
-                  goDisabled && styles.goTrainDone,
-                ]}
-              >
-                {goLabel}
-              </Text>
+              <Text style={styles.goTrainText}>查看清单 ›</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -177,10 +157,6 @@ const styles = StyleSheet.create({
   time: { fontSize: 11, color: C.sub },
   goTrain: { marginLeft: 10 },
   goTrainText: { fontSize: 12, color: C.primary, fontWeight: '500' },
-  /** 不可训练：转灰，但保留位置 —— 版式不因为类型不同而跳动 */
-  goTrainOff: { color: '#C2C8D2' },
-  /** 已完成：再加删除线，和灰字一起表达「这个入口已经用不上了」 */
-  goTrainDone: { textDecorationLine: 'line-through' },
 });
 
 // 列表里可能有几十条，memo 让没变化的那几条跳过重渲染
