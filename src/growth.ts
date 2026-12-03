@@ -2,7 +2,7 @@ import type { Workout } from './workout';
 import { formatTotalDuration, groupDigits, type Totals } from './totals';
 import { dateKeyOf } from './utils/date';
 import { trainingStreak } from './utils/streak';
-import type { Schedule } from './data';
+import { normalizeScheduleType, resolveItems, type Schedule } from './data';
 
 /**
  * 积累页置顶卡要显示的数字。
@@ -142,5 +142,88 @@ export function weekSummary(
     todayJumps: perDay.get(todayKey) ?? 0,
     streak: trainingStreak(schedules, trainedDays, todayKey),
     bars: barHeights(vals),
+  };
+}
+
+/* ================= 本周执行卡（第二张大板块） ================= */
+
+export type WeekExecution = {
+  /** 执行率 0-100：已完成组数 ÷ 计划组数 */
+  rate: number;
+  /** 本周已完成的组数 */
+  doneSets: number;
+  /** 本周已到期计划的总组数 */
+  totalSets: number;
+  /** 本周练过的天数 */
+  activeDays: number;
+  /** 本周有没有排过训练计划（没有时执行率没有意义，文案要换） */
+  hasPlan: boolean;
+};
+
+/** 本周一（0 点）的日期键 */
+function weekStartKey(base: Date): string {
+  // getDay() 里周日是 0，先挪成「周一=0」再回退
+  const dow = (base.getDay() + 6) % 7;
+  return dateKeyOf(new Date(base.getFullYear(), base.getMonth(), base.getDate() - dow));
+}
+
+/**
+ * 「本周执行」：这周排的计划，实际完成了多少。
+ *
+ * ## 为什么按「组」算，不按「项」或「条」
+ * 一条日程里两项、每项 3 组，做了 1 项 2 组 —— 按条算完成率是 0，
+ * 按项算是 50%，按组算是 33%。只有按组才能回答「计划里每一组我都做了吗」，
+ * 而且用户能对着清单直接数出来，不用换算。
+ *
+ * ## 为什么只算「到今天为止」的计划
+ * 周三就把周四到周日的计划算进分母，周一永远显示 14% ——
+ * 那不是执行率，是日历走了多少。执行率的分子分母必须都来自「已经到期的计划」。
+ */
+export function weekExecution(
+  schedules: Schedule[],
+  trainedDays: Set<string>,
+  now = Date.now(),
+): WeekExecution {
+  const base = new Date(now);
+  const todayKey = dateKeyOf(base);
+  const weekStart = weekStartKey(base);
+
+  let totalSets = 0;
+  let doneSets = 0;
+  let hasPlan = false;
+
+  for (const s of schedules) {
+    if (s.date < weekStart || s.date > todayKey) continue;
+    // 休息日不是训练计划，不能进执行率的分母
+    if (normalizeScheduleType(s.type) === 'rest') continue;
+
+    const items = resolveItems(s);
+    if (items.length === 0) continue;
+    hasPlan = true;
+
+    for (const it of items) {
+      const sets = Math.max(0, it.sets);
+      totalSets += sets;
+      // doneSets 可能被长按撤销到负数、也可能超过 sets，两头都夹一下
+      doneSets += Math.min(Math.max(0, it.doneSets), sets);
+    }
+  }
+
+  // 本周练过几天：训练记录 ∪ 清单里有组进度的日子（和连击同一口径）
+  const days = new Set<string>();
+  for (const d of trainedDays) {
+    if (d >= weekStart && d <= todayKey) days.add(d);
+  }
+  for (const s of schedules) {
+    if (s.date < weekStart || s.date > todayKey) continue;
+    if (resolveItems(s).some((it) => it.doneSets > 0)) days.add(s.date);
+  }
+
+  return {
+    rate: totalSets > 0 ? Math.round((doneSets / totalSets) * 100) : 0,
+    doneSets,
+    totalSets,
+    activeDays: days.size,
+    hasPlan,
   };
 }

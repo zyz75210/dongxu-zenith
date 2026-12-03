@@ -6,7 +6,7 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import HeaderCircle from '../components/HeaderCircle';
 import { C } from '../theme';
-import { pinSummary, weekSummary } from '../growth';
+import { pinSummary, weekExecution, weekSummary } from '../growth';
 import type { Totals } from '../totals';
 import type { Schedule } from '../data';
 import type { Workout } from '../workout';
@@ -73,17 +73,9 @@ type Widget = {
 };
 
 /**
- * 「今日运动数据」卡暂时还是设计稿里的示意值 —— 步数 / 卡路里在本地没有数据源，
- * 按说明书这两项也不该占首页，等下一轮把这张卡整体换成「今日 / 昨日 / 本周日均」。
- * 置顶卡已经接真数据，这里不动结构，避免这轮改一半。
+ * 「本周执行」的数字来自真实日程与清单进度，这里不再需要占位。
+ * 置顶卡已接真数据，这里不动结构，只换内容。
  */
-const SPORT_PLACEHOLDER = {
-  stats: [
-    { n: '8,420', u: '步' },
-    { n: '326', u: '千卡' },
-    { n: '42', u: '分钟' },
-  ],
-};
 
 /**
  * 说明行里加粗的片段。
@@ -108,14 +100,19 @@ const WIDGETS: Widget[] = [
     bars: [4, 4, 4, 4, 4, 4, 4],
   },
   {
-    id: 'sportData',
-    name: '今日运动数据',
-    icon: 'run',
+    id: 'week',
+    name: '本周执行',
+    icon: 'calendar-check-outline',
     size: 'wide',
-    desc: '步数 · 消耗 · 时长，来自你的运动记录',
-    stats: SPORT_PLACEHOLDER.stats,
-    meta: (<>其中<Text style={HI}>跳绳 42%</Text> · 比昨天多 1,120 步</>),
-    pct: 84,
+    /*
+     * 和置顶卡、跳绳卡都不重复：置顶卡说「一共攒了多少」，
+     * 跳绳卡说「这周跳了多少个」，这张说「这周排的计划执行得怎么样」。
+     */
+    desc: '计划 vs 实际',
+    num: '0',
+    unit: '%',
+    meta: '本周还没排计划',
+    pct: 0,
   },
   {
     id: 'time',
@@ -176,18 +173,45 @@ function GrowthScreen({ totals, workouts, schedules, trainedDays, onSoon }: Prop
     [workouts, schedules, trainedDays],
   );
 
+  /*
+   * 本周执行：完成组数 ÷ 计划组数。
+   * 只看「已经到期」的计划，未来的不算进分母，否则周一永远是低执行率。
+   */
+  const exec = useMemo(
+    () => weekExecution(schedules, trainedDays),
+    [schedules, trainedDays],
+  );
+
   /** 把算出来的数字填回布局定义，卡片结构本身不动 */
   const widgets = useMemo(
-    () => WIDGETS.map((w) => (w.id === 'jump'
-      ? {
-        ...w,
-        total: week.weekJumps,
-        today: String(week.todayJumps),
-        streak: String(week.streak),
-        bars: week.bars,
+    () => WIDGETS.map((w) => {
+      if (w.id === 'jump') {
+        return {
+          ...w,
+          total: week.weekJumps,
+          today: String(week.todayJumps),
+          streak: String(week.streak),
+          bars: week.bars,
+        };
       }
-      : w)),
-    [week],
+      if (w.id === 'week') {
+        return {
+          ...w,
+          desc: exec.hasPlan
+            ? `计划 ${exec.totalSets} 组 · 完成 ${exec.doneSets} 组`
+            : '本周还没排计划',
+          num: exec.hasPlan ? String(exec.rate) : '—',
+          // 没有计划时不显示 0%，那个数字会让人觉得"我做得差"，其实是无从比较
+          unit: exec.hasPlan ? '%' : '',
+          meta: exec.hasPlan
+            ? `本周练了 ${exec.activeDays} 天`
+            : '排上计划就能看到执行率',
+          pct: exec.rate,
+        };
+      }
+      return w;
+    }),
+    [week, exec],
   );
 
   return (
