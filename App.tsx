@@ -964,6 +964,11 @@ export default function App() {
       streak: trainingStreak(schedules, trainedDays, nowKey),
       weekDone: week.doneSets,
       weekTotal: week.totalSets,
+      /**
+       * 设置页「历史日程」右侧那个数：只数到今天的。
+       * 传 schedules.length 会把未来一年排好的计划也算进"历史"，点进去却看不到它们。
+       */
+      historyCount: schedules.filter((s) => s.date <= nowKey).length,
     };
   }, [schedules, trainedDays]);
 
@@ -1632,7 +1637,7 @@ export default function App() {
             <SettingsScreen
               onBack={goBack}
               onOpenHistory={openHistory}
-              scheduleCount={schedules.length}
+              scheduleCount={profileStats.historyCount}
               visible={page === 'settings'}
               onRemindersChanged={bumpReminders}
               onShowNotifyGuide={setGuide}
