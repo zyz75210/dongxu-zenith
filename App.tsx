@@ -1285,6 +1285,7 @@ export default function App() {
                 trainedDays={trainedDays}
                 stats={gradeStat}
                 onSoon={pressSoon}
+                onPlan={() => pressSoon('智能规划即将上线')}
               />
             ) : (
               <FeatureScreen

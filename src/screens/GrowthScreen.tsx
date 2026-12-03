@@ -40,6 +40,8 @@ type Props = {
   stats: StageStat[];
   /** 统一提示：这一版的入口都还没接，点哪里都走这里 */
   onSoon: (label: string) => void;
+  /** 置顶卡右上角「做规划」：和知识库底部那条大胶囊同一个功能 */
+  onPlan: () => void;
 };
 
 /** 全页唯一高度：大板块 / 小板块等高 */
@@ -190,7 +192,7 @@ const WIDGETS: Widget[] = [
   },
 ];
 
-function GrowthScreen({ totals, workouts, schedules, trainedDays, stats, onSoon }: Props) {
+function GrowthScreen({ totals, workouts, schedules, trainedDays, stats, onSoon, onPlan }: Props) {
   /*
    * 置顶卡的数字全部现算：累计数据来自 totals（删记录不缩水的那一份），
    * 14 根柱来自训练记录（近 14 天每日个数）。
@@ -354,6 +356,22 @@ function GrowthScreen({ totals, workouts, schedules, trainedDays, stats, onSoon 
                 <MaterialCommunityIcons name="run" size={19} color="#FFFFFF" />
               </View>
               <Text style={styles.pinName}>我的运动</Text>
+
+              {/*
+                「做规划」和知识库底部那条大胶囊是同一个功能入口，
+                放这里是因为用户在看自己的累计数据时，最容易冒出
+                「那我接下来该练什么」这个念头。
+                白底小胶囊而非蓝底：卡本身是深蓝，白底才能跳出来。
+              */}
+              <TouchableOpacity
+                style={styles.planBtn}
+                activeOpacity={0.82}
+                onPress={onPlan}
+                accessibilityRole="button"
+                accessibilityLabel="做规划，按基础计划安排训练日程"
+              >
+                <Text style={styles.planBtnText}>做规划</Text>
+              </TouchableOpacity>
             </View>
 
             {/* 主数字：累计跳绳次数。「累计跳绳」做标签贴在数字左侧，
@@ -668,6 +686,14 @@ const styles = StyleSheet.create({
   },
 
   pinTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  // 卡片右上角的「做规划」：白底小胶囊，压在深蓝渐变上才够跳
+  planBtn: {
+    marginLeft: 'auto',
+    height: 27, borderRadius: 14, paddingHorizontal: 13,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  planBtnText: { fontSize: 11, fontWeight: '800', color: '#1D4F95' },
   pinIco: {
     width: 34, height: 34, borderRadius: 11,
     backgroundColor: 'rgba(255,255,255,0.18)',
