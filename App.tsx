@@ -960,22 +960,6 @@ export default function App() {
     void saveTotals(EMPTY_TOTALS);
   }, []);
 
-  /**
-   * 手动修正累计数据（成绩页编辑模式里逐项改）。
-   *
-   * 只在用户自己点开某一项、输入数字并保存时才调 ——
-   * 这是给"记录删多了 / 换了手机补录"留的口子，不是自动统计的一部分。
-   */
-  const editTotals = useCallback((
-    patch: Partial<Pick<Totals, 'totalDuration' | 'totalSessions' | 'activeDays'>>,
-  ) => {
-    setTotals((prev) => {
-      const next: Totals = { ...prev, ...patch };
-      void saveTotals(next);
-      return next;
-    });
-  }, []);
-
   const openWorkouts = useCallback(() => {
     workoutBackTo.current = 'main';
     setPage('workouts');
@@ -1525,7 +1509,6 @@ export default function App() {
               onDeleteMany={deleteWorkouts}
               totals={totals}
               onResetTotals={resetTotals}
-              onEditTotals={editTotals}
             />
           </SlideScreen>
       </BlurTargetView>
