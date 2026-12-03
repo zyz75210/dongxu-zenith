@@ -863,7 +863,13 @@ function CalendarScreen({
     const streak = trainingStreak(schedules, trainedDays, todayKey);
     // 月前缀用 dateKey 生成，省掉手写补零：'2026-11'
     const monthPrefix = dateKey(sel.y, sel.m, 1).slice(0, 7);
-    const month = schedules.filter((s) => s.date.startsWith(monthPrefix));
+    /*
+     * 只算已到期的：排了一整年的计划之后，本月分母里不能含还没到的日子，
+     * 否则月初一看就是「1/20」，像是欠了一堆。
+     */
+    const month = schedules.filter(
+      (s) => s.date.startsWith(monthPrefix) && s.date <= todayKey,
+    );
     // 训练和休息分开算：休息日不算「练了一次」，否则进度会被休息撑虚
     const monthTrain = month.filter(isTraining);
     /**

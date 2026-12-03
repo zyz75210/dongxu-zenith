@@ -23,7 +23,7 @@ import TimePickerSheet from '../components/TimePickerSheet';
 import {
   DEFAULT_PLAN_CONFIG, PLAN_SPANS, TARGET_MAX, TARGET_MIN, TARGET_STEP,
   estimateItemMinutes, estimateMinutes, isDefaultPlan, makePlanItem, planDateWord,
-  planRange, planStartKey, planStartWord, planWeeklyStats, spellTarget,
+  planRange, planStartKey, planStartWord, planTrainCount, planWeeklyStats, spellTarget,
   type PlanConfig, type PlanDay, type PlanItem, type PlanSpan,
 } from '../plan';
 
@@ -144,8 +144,8 @@ function PlanScreen({ config, onChange, onArrange, onCustomize, onBack }: Props)
     () => planRange(planStartKey(config.start), span),
     [config.start, span],
   );
-  /* 这批里会有多少个训练日：7 天一循环，按整周数乘一下就行 */
-  const trainTimes = Math.round((week.trainDays / 7) * spanMeta.days);
+  /* 这批里会有多少个训练日：按天走一遍，和实际排出来的条数完全一致 */
+  const trainTimes = planTrainCount(config, span);
 
   /** 改一整天：rest 切换、items 增删都走这里 */
   const patchDay = useCallback((idx: number, next: Partial<PlanDay>) => {

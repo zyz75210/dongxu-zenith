@@ -103,6 +103,8 @@ function HistoryScreen({
   const months = useMemo<MonthGroup[]>(() => {
     const bucket = new Map<string, Map<string, Schedule[]>>();
     for (const s of schedules) {
+      // 历史是「回过头的」：排了一整年的计划不该把这一页填满未来
+      if (s.date > todayKey) continue;
       const mk = s.date.slice(0, 7);
       let days = bucket.get(mk);
       if (!days) {
@@ -137,7 +139,7 @@ function HistoryScreen({
           days: groups,
         };
       });
-  }, [schedules]);
+  }, [schedules, todayKey]);
 
   /* ---------------- 展开状态 ---------------- */
   const [openMonths, setOpenMonths] = useState<Set<string>>(() => new Set());

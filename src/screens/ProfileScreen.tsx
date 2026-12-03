@@ -130,8 +130,13 @@ function ProfileScreen({
             <Text style={styles.name}>{profile.name}</Text>
             <View style={styles.lvBadge}><Text style={styles.lvText}>L9</Text></View>
           </View>
+          {/*
+            这里原来有一句写死的「加入 428 天」。
+            Profile 里没有注册时间字段，那个数字是设计稿带过来的示意值 ——
+            用户会当成真实数据看，所以先撤掉，等补了 createdAt 再回来。
+          */}
           <Text style={styles.meta} numberOfLines={1}>
-            {[profile.nickname?.trim(), '加入 428 天'].filter(Boolean).join(' · ')}
+            {profile.nickname?.trim() || '还没有填写介绍'}
           </Text>
           <View style={styles.emailRow}>
             <Ionicons name="mail-outline" size={11} color={C.gray} />

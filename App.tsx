@@ -16,6 +16,7 @@ import {
   openAppSystemSettings, REMIND_MINUTES, syncReminders,
 } from './src/notifications';
 import { parseDateKey, dateKeyOf, completedStreak, isFinished, timeToMinutes, repeatDates } from './src/utils/date';
+import { trainingStreak } from './src/utils/streak';
 import { completeTick } from './src/utils/haptics';
 import BottomNav, { TabKey } from './src/components/BottomNav';
 import DatePickerSheet from './src/components/DatePickerSheet';
@@ -351,24 +352,6 @@ export default function App() {
    * 「我的」页三个统计：全部按真实日程算，随增删和完成状态即时更新。
    * 用 useMemo 保证引用稳定 —— ProfileScreen 是 memo 的，每次渲染新建对象会让它白重渲染。
    */
-  const profileStats = useMemo(() => {
-    // 休息日不需要用户勾，日期到了就算完成 —— 统一走 isFinished，避免和首页口径不一致
-    const nowKey = dateKeyOf(new Date());
-    const done = schedules.filter((s) => isFinished(s, nowKey));
-    /**
-     * 本月摘要：卡片上先给一句结论（本月完成率），点进报告页才看细节。
-     * 用 dateKeyOf 截前 7 位做月份前缀，和日程存的 "YYYY-MM-DD" 口径一致。
-     */
-    const monthPrefix = nowKey.slice(0, 7);
-    const month = schedules.filter((s) => s.date.startsWith(monthPrefix));
-    return {
-      total: schedules.length,
-      done: done.length,
-      streak: completedStreak(done.map((s) => s.date)),
-      monthTotal: month.length,
-      monthDone: month.filter((s) => isFinished(s, nowKey)).length,
-    };
-  }, [schedules]);
 
   /** 段位派生：Set 给地图做 O(1) 掌握判断，统计给首页卡显示「已获 X 段」 */
   const gradeDoneSet = useMemo(() => new Set(gradeDone), [gradeDone]);
@@ -644,16 +627,27 @@ export default function App() {
    * 这样撤销后的列表顺序和删之前一模一样，而不是把恢复的日程甩到末尾。
    * 只认这一次的 5 秒窗口，过期就真的没了（不占内存、也不给"其实删掉了"的错觉）。
    */
+  /**
+   * 删日程 / 撤销删除之后，重算这几天的运动天数。
+   *
+   * 为什么需要：天数有两个来源（已完成日程、有效训练记录），删除只是拿掉了其中一个，
+   * 「取消勾选」已经会在没有其他依据时把那天收回，删除却没做 —— 同一件事两种结果。
+   *
+   * 用 ref 转发而不是直接定义：这几行要读 totals 和 workouts，
+   * 而它们的 useState 声明在下面很远的地方，直接写会踩 TDZ。
+   */
+  const reconcileRef = useRef<(days: string[], list: Schedule[]) => void>(() => {});
+
   /** 把删掉的那几条按原索引插回列表，并立刻收起提示 */
   const restoreRemoved = useCallback((removed: { item: Schedule; index: number }[]) => {
-    setSchedules((list) => {
-      const next = [...list];
-      removed
-        .slice()
-        .sort((a, b) => a.index - b.index)
-        .forEach(({ item, index }) => next.splice(Math.min(index, next.length), 0, item));
-      return next;
-    });
+    const next = [...latest.current.schedules];
+    removed
+      .slice()
+      .sort((a, b) => a.index - b.index)
+      .forEach(({ item, index }) => next.splice(Math.min(index, next.length), 0, item));
+    setSchedules(next);
+    // 撤销删除 = 那天的打卡依据回来了，运动天数也该跟着回来
+    reconcileRef.current(removed.map((r) => r.item.date), next);
     // 撤销完立刻收起提示，不用等它自己消失
     setToast(null);
     setToastAction(null);
@@ -668,9 +662,15 @@ export default function App() {
       .filter(({ item }) => match(item));
     if (removed.length === 0) return;
 
-    setSchedules((list) => list.filter((s) => !match(s)));
+    const next = latest.current.schedules.filter((s) => !match(s));
+    setSchedules(next);
     setSelectedId(null);
     setPage(detailFrom.current);
+    /*
+     * 删掉的若是那天唯一的打卡依据（没有别的已完成日程、也没练过），
+     * 累计运动天数要收回 —— 和「取消勾选」同一口径，不能一个撤一个不撤。
+     */
+    reconcileRef.current(removed.map((r) => r.item.date), next);
     showUndoToast(label(removed.length), () => restoreRemoved(removed));
   }, [restoreRemoved, showUndoToast]);
 
@@ -693,7 +693,9 @@ export default function App() {
     const removed = latest.current.schedules
       .map((s, index) => ({ item: s, index }))
       .filter(({ item }) => kill.has(item.id));
-    setSchedules((list) => list.filter((s) => !kill.has(s.id)));
+    const next = latest.current.schedules.filter((s) => !kill.has(s.id));
+    setSchedules(next);
+    reconcileRef.current(removed.map((r) => r.item.date), next);
     setSelectedId((cur) => (cur && kill.has(cur) ? null : cur));
     if (removed.length > 0) {
       showUndoToast(`已删除 ${removed.length} 条`, () => restoreRemoved(removed));
@@ -877,6 +879,35 @@ export default function App() {
    */
   const [totals, setTotals] = useState<Totals>(EMPTY_TOTALS);
 
+  /*
+   * 给上面那个 reconcileRef 接上真正的实现。
+   *
+   * 每次渲染重挂一遍，闭包里拿到的永远是最新的 setTotals / workoutsRef，
+   * 不会因为挂载顺序（totals 声明在删除逻辑后面）读到一个陈旧的值。
+   */
+  reconcileRef.current = (days, list) => {
+    const today = dateKeyOf(new Date());
+    // 未来日期不参与：那天还没到，本来就不该在天数里
+    const uniq = [...new Set(days)].filter((d) => d <= today);
+    if (uniq.length === 0) return;
+
+    setTotals((prev) => {
+      let next = prev;
+      for (const day of uniq) {
+        const stillDone = list.some((s) => s.date === day && isFinished(s, day));
+        const hasWork = workoutsRef.current.some(
+          (w) => isEffectiveWorkout(w) && dateKeyOf(new Date(w.at)) === day,
+        );
+        // 两个依据都没了才收回；只要还剩一个，这天就该留着
+        next = stillDone || hasWork
+          ? markDayActive(next, day)
+          : unmarkDayActive(next, day);
+      }
+      if (next !== prev) void saveTotals(next);
+      return next;
+    });
+  };
+
   /** 首页速度卡与速度地图共用同一份最高成绩，避免两处口径不一致 */
   const speedBest = useMemo(() => ({
     alternate: totals.bestAlternate30?.count ?? 0,
@@ -899,6 +930,35 @@ export default function App() {
     }
     return days;
   }, [workouts]);
+
+  const profileStats = useMemo(() => {
+    // 休息日不需要用户勾，日期到了就算完成 —— 统一走 isFinished，避免和首页口径不一致
+    const nowKey = dateKeyOf(new Date());
+    /*
+     * 只算已到期的：排了一整年之后，"总日程 370、已完成 12"会把这一页说成灾难现场，
+     * 而真实情况是剩下 358 条还没到日子。
+     */
+    const due = schedules.filter((s) => s.date <= nowKey);
+    const done = due.filter((s) => isFinished(s, nowKey));
+    /**
+     * 本月摘要：卡片上先给一句结论（本月完成率），点进报告页才看细节。
+     * 用 dateKeyOf 截前 7 位做月份前缀，和日程存的 "YYYY-MM-DD" 口径一致。
+     */
+    const monthPrefix = nowKey.slice(0, 7);
+    const month = due.filter((s) => s.date.startsWith(monthPrefix));
+    return {
+      total: due.length,
+      done: done.length,
+      /*
+       * 连击和首页用同一个实现（trainingStreak）。
+       * 原来这里用 completedStreak(已完成的日程)，只认勾过的日程，
+       * 于是「首页连击 12 天、我的页 9 天」，同一个人两页两个数。
+       */
+      streak: trainingStreak(schedules, trainedDays, nowKey),
+      monthTotal: month.length,
+      monthDone: month.filter((s) => isFinished(s, nowKey)).length,
+    };
+  }, [schedules, trainedDays]);
 
   /** 今天有没有有效训练记录 */
   const trainedToday = trainedDays.has(dateKeyOf(new Date()));

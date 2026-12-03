@@ -61,9 +61,18 @@ function ReportScreen({ schedules, visible, initialYm, onBack }: Props) {
   const monthKey = `${ym.y}-${pad2(ym.m + 1)}`;
 
   const { total, done, undone, pct, byType } = useMemo(() => {
-    const rows = schedules.filter((s) => s.date.startsWith(monthKey));
-    // 休息日日期到了就算完成（统一走 isFinished），和首页 / 我的 口径保持一致
     const nowKey = dateKeyOf(new Date());
+    /*
+     * 只统计**已经到期**的日程。
+     *
+     * 一键排一年之后，12 月会同时存在「已过的 4 天」和「往后 27 天」的计划，
+     * 若把未来的也放进分母，4 号打开会看到「完成 4/31 = 13%」——
+     * 那不是完成率，是日历走到哪了。未来的计划还没到，不该判它没完成。
+     */
+    const rows = schedules.filter(
+      (s) => s.date.startsWith(monthKey) && s.date <= nowKey,
+    );
+    // 休息日日期到了就算完成（统一走 isFinished），和首页 / 我的 口径保持一致
     const doneCount = rows.filter((s) => isFinished(s, nowKey)).length;
 
     // 一次遍历把数量数出来，避免每类各扫一遍列表。

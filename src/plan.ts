@@ -419,3 +419,21 @@ export function isDefaultPlan(config: PlanConfig): boolean {
     return d.items.every((it, j) => samePlanItem(it, def.items[j]));
   });
 }
+
+/**
+ * 这批会排出多少个训练日。
+ *
+ * 不能拿「每周训练天数 × 周数」去四舍五入：7 天循环和 30 / 365 天不能整除，
+ * 30 天可能落在 17 或 18 次，算错一次就会让用户觉得「页面说 17 次，日历上却有 18 条」。
+ * 直接按天走一遍，和 planToSchedules 用的是同一个循环。
+ */
+export function planTrainCount(config: PlanConfig, span: PlanSpan): number {
+  const total = PLAN_SPANS.find((s) => s.key === span)?.days ?? 7;
+  const cycle = config.days.length > 0 ? config.days : DEFAULT_PLAN;
+  let n = 0;
+  for (let i = 0; i < total; i += 1) {
+    const day = cycle[i % cycle.length];
+    if (!day.rest && day.items.length > 0) n += 1;
+  }
+  return n;
+}
