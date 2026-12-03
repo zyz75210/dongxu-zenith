@@ -137,208 +137,213 @@ function ContentScreen({
   const modeWord = speedMode === 'alternate' ? '换脚' : '并脚';
 
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-    >
-      <View style={styles.header}>
-        <Text style={styles.cap}>EXPLORE · 探索</Text>
-        <Text style={styles.title}>知识库</Text>
-        <Text style={styles.sub}>为你的每一次运动 Find 灵感</Text>
-      </View>
-
-      {/* ================= 花样跳绳 ================= */}
-      <TouchableOpacity
-        style={styles.cardShadow}
-        activeOpacity={0.94}
-        onPress={onOpenMap}
-        accessibilityRole="button"
-        accessibilityLabel={`花样跳绳段位制，已点亮 ${litCount} 段，进入地图`}
+    <View style={styles.screen}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
       >
-        <View style={styles.card}>
-          <CardGradient
-            id="flowerGrad"
-            from="#153E82"
-            mid="#2F6FD0"
-            to="#6AAEF2"
-          />
-          <Rings />
+        <View style={styles.header}>
+          <Text style={styles.cap}>EXPLORE · 探索</Text>
+          <Text style={styles.title}>知识库</Text>
+          <Text style={styles.sub}>为你的每一次运动 Find 灵感</Text>
+        </View>
 
-          <View style={styles.cardTop}>
-            <View style={styles.iconBox}>
-              <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
-                <Path
-                  d="M4.5 8.5 8.2 11l3.8-5.6L15.8 11l3.7-2.5-1.9 9.3H6.4L4.5 8.5Z"
-                  stroke="rgba(255,255,255,.96)"
-                  strokeWidth={1.7}
-                  strokeLinejoin="round"
-                />
-              </Svg>
+        {/* ================= 花样跳绳 ================= */}
+        <TouchableOpacity
+          style={styles.cardShadow}
+          activeOpacity={0.94}
+          onPress={onOpenMap}
+          accessibilityRole="button"
+          accessibilityLabel={`花样跳绳段位制，已点亮 ${litCount} 段，进入地图`}
+        >
+          <View style={styles.card}>
+            <CardGradient
+              id="flowerGrad"
+              from="#153E82"
+              mid="#2F6FD0"
+              to="#6AAEF2"
+            />
+            <Rings />
+
+            <View style={styles.cardTop}>
+              <View style={styles.iconBox}>
+                <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
+                  <Path
+                    d="M4.5 8.5 8.2 11l3.8-5.6L15.8 11l3.7-2.5-1.9 9.3H6.4L4.5 8.5Z"
+                    stroke="rgba(255,255,255,.96)"
+                    strokeWidth={1.7}
+                    strokeLinejoin="round"
+                  />
+                </Svg>
+              </View>
+              <Text style={styles.badgeText}>花样跳绳 · 段位体系</Text>
+              <View style={styles.pill}>
+                <Text style={styles.pillText}>已点亮 {litCount} / {total} 段</Text>
+              </View>
             </View>
-            <Text style={styles.badgeText}>花样跳绳 · 段位体系</Text>
-            <View style={styles.pill}>
-              <Text style={styles.pillText}>已点亮 {litCount} / {total} 段</Text>
+
+            <Text style={styles.cardTitle}>花样跳绳段位制</Text>
+            <Text style={styles.cardSub}>九段进阶 · 从并脚跳到四摇</Text>
+
+            <View style={styles.ladder}>
+              <Text style={styles.ladderCap}>一段</Text>
+              <View style={styles.bars}>
+                {STAGES.map((s, i) => {
+                  // 点亮 = 这一段剩下的未掌握动作 ≤ 2 个，不要求全部清完
+                  const on = isLit(stats[i]);
+                  // 没点亮但已解锁 / 已经动手：半透明白，和完全没碰过的灰分开
+                  const cur = !on && states[i] !== 'lock';
+                  return (
+                    <View
+                      key={s.lv}
+                      style={[
+                        styles.bar,
+                        { height: 6 + i * 2.5 },
+                        on ? styles.barOn : cur ? styles.barCur : null,
+                      ]}
+                    />
+                  );
+                })}
+              </View>
+              <Text style={styles.ladderCap}>九段</Text>
+            </View>
+
+            <View style={styles.cardFoot}>
+              <Text style={styles.footNote} numberOfLines={1}>{stageNote}</Text>
+              <View style={styles.enter}>
+                <Text style={styles.enterText}>进入地图</Text>
+              </View>
             </View>
           </View>
+        </TouchableOpacity>
 
-          <Text style={styles.cardTitle}>花样跳绳段位制</Text>
-          <Text style={styles.cardSub}>九段进阶 · 从并脚跳到四摇</Text>
+        {/* ================= 速度跳绳 ================= */}
+        <View style={[styles.cardShadow, styles.cardGap]}>
+          <View style={styles.card}>
+            <CardGradient
+              id="speedGrad"
+              from="#123A72"
+              mid="#2A5FAE"
+              to="#4C8BD9"
+            />
+            <Rings />
 
-          <View style={styles.ladder}>
-            <Text style={styles.ladderCap}>一段</Text>
-            <View style={styles.bars}>
-              {STAGES.map((s, i) => {
-                // 点亮 = 这一段剩下的未掌握动作 ≤ 2 个，不要求全部清完
-                const on = isLit(stats[i]);
-                // 没点亮但已解锁 / 已经动手：半透明白，和完全没碰过的灰分开
-                const cur = !on && states[i] !== 'lock';
-                return (
+            <View style={styles.cardTop}>
+              <View style={styles.iconBox}>
+                <Svg width={13} height={14} viewBox="0 0 24 24">
+                  <Path
+                    d="M13.2 2 5 14h5.2l-1.4 8 8.2-12h-5.2l1.4-8Z"
+                    fill="rgba(255,255,255,.96)"
+                  />
+                </Svg>
+              </View>
+              <Text style={styles.badgeText}>速度跳绳 · 段位体系</Text>
+              <View style={styles.pill}>
+                <Text style={styles.pillText}>{modeWord} {speedLv} / {speedTotal} 段</Text>
+              </View>
+            </View>
+
+            <Text style={styles.cardTitle}>速度跳绳段位制</Text>
+            <Text style={styles.cardSub}>计时挑战 · 速度进阶</Text>
+
+            {/* 左换脚、右并脚；按钮里只有动作图标和名称 */}
+            <View style={styles.modes}>
+              <TouchableOpacity
+                style={[styles.mode, speedMode === 'alternate' ? styles.modeOn : styles.modeOff]}
+                activeOpacity={0.9}
+                onPress={() => setSpeedMode('alternate')}
+                accessibilityRole="button"
+                accessibilityState={{ selected: speedMode === 'alternate' }}
+                accessibilityLabel="换脚跳"
+              >
+                <AlternateIcon color={speedMode === 'alternate' ? '#2A5FAE' : 'rgba(255,255,255,.92)'} />
+                <Text style={[styles.modeText, speedMode === 'alternate' ? styles.modeTextOn : styles.modeTextOff]}>
+                  换脚跳
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.mode, speedMode === 'together' ? styles.modeOn : styles.modeOff]}
+                activeOpacity={0.9}
+                onPress={() => setSpeedMode('together')}
+                accessibilityRole="button"
+                accessibilityState={{ selected: speedMode === 'together' }}
+                accessibilityLabel="并脚跳"
+              >
+                <TogetherIcon color={speedMode === 'together' ? '#2A5FAE' : 'rgba(255,255,255,.92)'} />
+                <Text style={[styles.modeText, speedMode === 'together' ? styles.modeTextOn : styles.modeTextOff]}>
+                  并脚跳
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* 段位进度独立成行，不嵌进跳法按钮；阶梯样式与花样卡一致，按行内空间缩放 */}
+            <View style={styles.speedFoot}>
+              <Text style={styles.progText}>{modeWord}跳 {speedLv}/{speedTotal} 段</Text>
+              <View style={styles.speedBars}>
+                {Array.from({ length: speedTotal }, (_, i) => (
                   <View
-                    key={s.lv}
+                    key={i}
                     style={[
-                      styles.bar,
-                      { height: 6 + i * 2.5 },
-                      on ? styles.barOn : cur ? styles.barCur : null,
+                      styles.speedBar,
+                      { height: 5 + i * 1.875 },
+                      i < speedLv ? styles.barOn : i === speedLv ? styles.barCur : null,
                     ]}
                   />
-                );
-              })}
-            </View>
-            <Text style={styles.ladderCap}>九段</Text>
-          </View>
-
-          <View style={styles.cardFoot}>
-            <Text style={styles.footNote} numberOfLines={1}>{stageNote}</Text>
-            <View style={styles.enter}>
-              <Text style={styles.enterText}>进入地图</Text>
+                ))}
+              </View>
+              <TouchableOpacity
+                style={styles.enter}
+                activeOpacity={0.86}
+                onPress={() => onOpenSpeedMap(speedMode)}
+                accessibilityRole="button"
+                accessibilityLabel={`进入${modeWord}跳速度段位地图，当前 ${speedLv} 段`}
+              >
+                <Text style={styles.enterText}>进入地图</Text>
+              </TouchableOpacity>
             </View>
           </View>
         </View>
-      </TouchableOpacity>
 
-      {/* ================= 速度跳绳 ================= */}
-      <View style={[styles.cardShadow, styles.cardGap]}>
-        <View style={styles.card}>
-          <CardGradient
-            id="speedGrad"
-            from="#123A72"
-            mid="#2A5FAE"
-            to="#4C8BD9"
-          />
-          <Rings />
+        {/* ================= 更多板块 ================= */}
+        <TouchableOpacity
+          style={styles.more}
+          activeOpacity={0.88}
+          onPress={() => onSoon('更多知识板块正在整理')}
+          accessibilityRole="button"
+          accessibilityLabel="更多知识板块，持续扩展"
+        >
+          <Ionicons name="add" size={13} color={C.primary} />
+          <Text style={styles.moreText}>更多知识板块 · 持续扩展</Text>
+        </TouchableOpacity>
+      </ScrollView>
 
-          <View style={styles.cardTop}>
-            <View style={styles.iconBox}>
-              <Svg width={13} height={14} viewBox="0 0 24 24">
-                <Path
-                  d="M13.2 2 5 14h5.2l-1.4 8 8.2-12h-5.2l1.4-8Z"
-                  fill="rgba(255,255,255,.96)"
-                />
-              </Svg>
-            </View>
-            <Text style={styles.badgeText}>速度跳绳 · 段位体系</Text>
-            <View style={styles.pill}>
-              <Text style={styles.pillText}>{modeWord} {speedLv} / {speedTotal} 段</Text>
-            </View>
+      {/* 吸底规划入口：大小不变，固定在这里，不随上面的内容滚动 */}
+      <View style={styles.dock}>
+        <TouchableOpacity
+          style={styles.planPill}
+          activeOpacity={0.9}
+          onPress={() => onSoon('智能规划即将上线')}
+          accessibilityRole="button"
+          accessibilityLabel="点我做规划，说个目标，帮你排进日历"
+        >
+          <Ionicons name="sparkles-outline" size={19} color={C.white} />
+          <View style={styles.aiText}>
+            <Text style={styles.aiTitle}>点我做规划</Text>
+            <Text style={styles.aiSub}>说个目标，我帮你排进日历</Text>
           </View>
-
-          <Text style={styles.cardTitle}>速度跳绳段位制</Text>
-          <Text style={styles.cardSub}>计时挑战 · 速度进阶</Text>
-
-          {/* 左换脚、右并脚；按钮里只有动作图标和名称 */}
-          <View style={styles.modes}>
-            <TouchableOpacity
-              style={[styles.mode, speedMode === 'alternate' ? styles.modeOn : styles.modeOff]}
-              activeOpacity={0.9}
-              onPress={() => setSpeedMode('alternate')}
-              accessibilityRole="button"
-              accessibilityState={{ selected: speedMode === 'alternate' }}
-              accessibilityLabel="换脚跳"
-            >
-              <AlternateIcon color={speedMode === 'alternate' ? '#2A5FAE' : 'rgba(255,255,255,.92)'} />
-              <Text style={[styles.modeText, speedMode === 'alternate' ? styles.modeTextOn : styles.modeTextOff]}>
-                换脚跳
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.mode, speedMode === 'together' ? styles.modeOn : styles.modeOff]}
-              activeOpacity={0.9}
-              onPress={() => setSpeedMode('together')}
-              accessibilityRole="button"
-              accessibilityState={{ selected: speedMode === 'together' }}
-              accessibilityLabel="并脚跳"
-            >
-              <TogetherIcon color={speedMode === 'together' ? '#2A5FAE' : 'rgba(255,255,255,.92)'} />
-              <Text style={[styles.modeText, speedMode === 'together' ? styles.modeTextOn : styles.modeTextOff]}>
-                并脚跳
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* 段位进度独立成行，不嵌进跳法按钮；阶梯样式与花样卡一致，按行内空间缩放 */}
-          <View style={styles.speedFoot}>
-            <Text style={styles.progText}>{modeWord}跳 {speedLv}/{speedTotal} 段</Text>
-            <View style={styles.speedBars}>
-              {Array.from({ length: speedTotal }, (_, i) => (
-                <View
-                  key={i}
-                  style={[
-                    styles.speedBar,
-                    { height: 5 + i * 1.875 },
-                    i < speedLv ? styles.barOn : i === speedLv ? styles.barCur : null,
-                  ]}
-                />
-              ))}
-            </View>
-            <TouchableOpacity
-              style={styles.enter}
-              activeOpacity={0.86}
-              onPress={() => onOpenSpeedMap(speedMode)}
-              accessibilityRole="button"
-              accessibilityLabel={`进入${modeWord}跳速度段位地图，当前 ${speedLv} 段`}
-            >
-              <Text style={styles.enterText}>进入地图</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
+          <Text style={styles.aiGo}>→</Text>
+        </TouchableOpacity>
       </View>
-
-      {/* ================= 更多板块 ================= */}
-      <TouchableOpacity
-        style={styles.more}
-        activeOpacity={0.88}
-        onPress={() => onSoon('更多知识板块正在整理')}
-        accessibilityRole="button"
-        accessibilityLabel="更多知识板块，持续扩展"
-      >
-        <Ionicons name="add" size={13} color={C.primary} />
-        <Text style={styles.moreText}>更多知识板块 · 持续扩展</Text>
-      </TouchableOpacity>
-
-      {/* ================= 问问我 ================= */}
-      <TouchableOpacity
-        style={styles.aiPill}
-        activeOpacity={0.9}
-        onPress={() => onSoon('运动问答即将上线')}
-        accessibilityRole="button"
-        accessibilityLabel="问问我，关于运动的任何问题"
-      >
-        <Ionicons name="sparkles-outline" size={19} color={C.white} />
-        <View style={styles.aiText}>
-          <Text style={styles.aiTitle}>问问我</Text>
-          <Text style={styles.aiSub}>关于运动的任何问题</Text>
-        </View>
-        <Text style={styles.aiGo}>→</Text>
-      </TouchableOpacity>
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg },
-  content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24 },
+  scroll: { flex: 1 },
+  content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 20 },
 
   header: { paddingTop: 2, paddingBottom: 12 },
   cap: { fontSize: 9.5, letterSpacing: 2.4, color: C.primary, fontWeight: '800' },
@@ -471,8 +476,10 @@ const styles = StyleSheet.create({
   },
   moreText: { fontSize: 10.5, lineHeight: 14, fontWeight: '700', color: C.primary },
 
-  aiPill: {
-    marginTop: 24, height: 52, borderRadius: 26,
+  // 吸底区：左右 20、底部 20，和屏幕边框的距离一致；只包这一个入口，不挡上面的滚动
+  dock: { paddingHorizontal: 20, paddingBottom: 20, backgroundColor: C.bg },
+  planPill: {
+    height: 52, borderRadius: 26,
     flexDirection: 'row', alignItems: 'center', gap: 11,
     backgroundColor: '#2F6FD0', paddingHorizontal: 17,
     boxShadow: '0 7px 18px rgba(47, 111, 208, 0.20)',
