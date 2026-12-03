@@ -160,11 +160,17 @@ export type WeekExecution = {
   hasPlan: boolean;
 };
 
-/** 本周一（0 点）的日期键 */
-function weekStartKey(base: Date): string {
+/** 某一周的起止日期键（周一 → 周日） */
+export function weekRangeOf(base: Date): { startKey: string; endKey: string } {
   // getDay() 里周日是 0，先挪成「周一=0」再回退
   const dow = (base.getDay() + 6) % 7;
-  return dateKeyOf(new Date(base.getFullYear(), base.getMonth(), base.getDate() - dow));
+  const y = base.getFullYear();
+  const m = base.getMonth();
+  const d = base.getDate();
+  return {
+    startKey: dateKeyOf(new Date(y, m, d - dow)),
+    endKey: dateKeyOf(new Date(y, m, d - dow + 6)),
+  };
 }
 
 /**
@@ -186,21 +192,43 @@ export function weekExecution(
 ): WeekExecution {
   const base = new Date(now);
   const todayKey = dateKeyOf(base);
-  const weekStart = weekStartKey(base);
+  const { startKey } = weekRangeOf(base);
+  // 本周只看已经到期的部分：周三不该被周四的计划扣分
+  return executionInRange(schedules, trainedDays, startKey, todayKey);
+}
 
+/**
+ * 任意区间（含首尾）内的执行情况，按「组」算。
+ *
+ * 抽出来是因为数据报告页要和积累页说同一件事：
+ * 积累页看本周，报告页看本周 / 本月 —— 如果各写一份算法，
+ * 同一个用户会在两个地方看到两个执行率，那是数据错，不是视角不同。
+ *
+ * `endKey` 由调用方裁到今天：本周期还没过完时，未来那几天不能进分母。
+ */
+export function executionInRange(
+  schedules: Schedule[],
+  trainedDays: Set<string>,
+  startKey: string,
+  endKey: string,
+): WeekExecution {
   let totalSets = 0;
   let doneSets = 0;
   let hasPlan = false;
+  /** 区间内练过的天（训练记录 ∪ 清单里有组进度的日子，和连击同一口径） */
+  const days = new Set<string>();
 
   for (const s of schedules) {
-    if (s.date < weekStart || s.date > todayKey) continue;
-    // 休息日不是训练计划，不能进执行率的分母
-    if (normalizeScheduleType(s.type) === 'rest') continue;
+    if (s.date < startKey || s.date > endKey) continue;
 
     const items = resolveItems(s);
-    if (items.length === 0) continue;
-    hasPlan = true;
+    if (items.some((it) => it.doneSets > 0)) days.add(s.date);
 
+    // 休息日不是训练计划，不能进执行率的分母
+    if (normalizeScheduleType(s.type) === 'rest') continue;
+    if (items.length === 0) continue;
+
+    hasPlan = true;
     for (const it of items) {
       const sets = Math.max(0, it.sets);
       totalSets += sets;
@@ -209,14 +237,8 @@ export function weekExecution(
     }
   }
 
-  // 本周练过几天：训练记录 ∪ 清单里有组进度的日子（和连击同一口径）
-  const days = new Set<string>();
   for (const d of trainedDays) {
-    if (d >= weekStart && d <= todayKey) days.add(d);
-  }
-  for (const s of schedules) {
-    if (s.date < weekStart || s.date > todayKey) continue;
-    if (resolveItems(s).some((it) => it.doneSets > 0)) days.add(s.date);
+    if (d >= startKey && d <= endKey) days.add(d);
   }
 
   return {

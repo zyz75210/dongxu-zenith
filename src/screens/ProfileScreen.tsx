@@ -9,8 +9,12 @@ type Props = {
   profile: Profile;
   /** 点「个人资料」进编辑页 */
   onEditProfile: () => void;
-  /** 真实统计：已添加 / 已完成 / 连续天数，由 App 按日程算好传进来 */
-  stats: { total: number; done: number; streak: number; monthTotal: number; monthDone: number };
+  /** 真实统计：训练日程数 / 已完成数（都只算训练、只算已到期）/ 连续天数 */
+  stats: {
+    total: number; done: number; streak: number;
+    /** 本周已完成组数 / 计划组数（和首页「本周 x/y」、报告页环形同一口径） */
+    weekDone: number; weekTotal: number;
+  };
   /** 进数据报告页 */
   onOpenReport: () => void;
   /** 右上角齿轮：和日历首页那颗同一个去处（设置页） */
@@ -92,11 +96,13 @@ function ProfileScreen({
   const birthdayText =
     `${profile.birthday.y}年${profile.birthday.m + 1}月${profile.birthday.d}日`;
 
-  // 报告卡上的一行摘要：直接把"这个月怎么样"摆出来，不用点进去才知道
-  const monthPct = stats.monthTotal
-    ? Math.round((stats.monthDone / stats.monthTotal) * 100)
-    : null;
-  const reportSub = monthPct === null ? '本月暂无记录' : `本月完成率 ${monthPct}%`;
+  // 报告卡上的一行摘要：直接把"这一周怎么样"摆出来，不用点进去才知道。
+  // 写成分数而不是百分比，是为了和首页数据条的「本周 18/24」逐字一样 ——
+  // 点进去报告页环形用的是同一个分子分母，三处数字必须能对上。
+  const reportSub =
+    stats.weekTotal > 0
+      ? `本周 ${stats.weekDone}/${stats.weekTotal} 组`
+      : '本周还没排计划';
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
@@ -160,7 +166,13 @@ function ProfileScreen({
         <View style={styles.heroStats}>
           <View style={styles.stat}>
             <Text style={styles.statNum}>{stats.total}</Text>
-            <Text style={styles.statLabel}>已添加</Text>
+            {/*
+              不是「已添加」：这里只数**已经到期**的训练日程。
+              排了一整年之后，把未来 358 条也算进「已添加 370」，
+              这页会变成一个还没发生的欠债清单；休息日也不算 —— 它不用做，
+              混进来只会让「已完成」看起来比实际努力更多。
+            */}
+            <Text style={styles.statLabel}>训练日程</Text>
           </View>
           <View style={styles.statDivider} />
           <View style={styles.stat}>

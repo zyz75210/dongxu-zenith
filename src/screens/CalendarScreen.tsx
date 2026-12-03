@@ -13,6 +13,7 @@ import {
   timeToMinutes, weekdayIndex,
 } from '../utils/date';
 import { trainingStreak } from '../utils/streak';
+import { weekRangeOf, executionInRange } from '../growth';
 import ScheduleCapsule from '../components/ScheduleCapsule';
 import StreakFlame, { streakSubPool } from '../components/StreakFlame';
 import RotatingText from '../components/RotatingText';
@@ -54,8 +55,8 @@ type Props = {
   avatar?: string;
   /** 点卡片「查看清单」入口：打开这条日程的训练清单页 */
   onGoTrain?: (item: Schedule) => void;
-  /** 点数据条右侧的本月进度：进数据报告页看完整统计，并把选中的月份带过去 */
-  onOpenReport?: (ym?: { y: number; m: number }) => void;
+  /** 点数据条右侧的本周进度：进数据报告页看完整统计，并把选中的那天带过去 */
+  onOpenReport?: (date?: { y: number; m: number; d: number }) => void;
   /** 空状态「排一条」：快捷新建，表单时长预设成三分钟的一小段 */
   onAddQuick?: () => void;
   /** 长按月历某天：直接在这天新建训练 */
@@ -851,27 +852,33 @@ function CalendarScreen({
     return map;
   }, [schedules]);
 
-  // 连续打卡天数 + 本月训练统计（数据条用），全部由真实日程即时算
-  // 「本月」跟随当前选中日期所在的月：翻到哪个月就统计哪个月。
-  // 为什么从「周」改成「月」：右边这行点了会进报告页，而报告页是按月算的，
-  // 首页写 3/7、报告页写 12/20，两个数字对不上，用户会以为数据错了。
+  // 连续打卡天数 + 本周训练统计（数据条用），全部由真实日程即时算
+  // 「本周」跟随当前选中日期所在的周：点到哪天就统计哪一周。
+  // 为什么从「月」收到「周」：一个月一多排，前几天的成绩会被整月分母稀释成个位数，
+  // 「完成率 8%」不是结论、只是日历走了多远；而且报告页首屏已经改成本周，
+  // 首页写 3/7、报告页写 12/20 的老问题又会回来。
   const statsBar = useMemo(() => {
     /*
      * 连击只有一个标准：那天有没有练。具体来源见 trainingStreak ——
      * 已完成日程 ∪ 有效记录 ∪ 清单里有组进度的日子，两边页面共用同一份实现。
      */
     const streak = trainingStreak(schedules, trainedDays, todayKey);
-    // 月前缀用 dateKey 生成，省掉手写补零：'2026-11'
-    const monthPrefix = dateKey(sel.y, sel.m, 1).slice(0, 7);
-    /*
-     * 只算已到期的：排了一整年的计划之后，本月分母里不能含还没到的日子，
-     * 否则月初一看就是「1/20」，像是欠了一堆。
+    const { startKey: weekStart, endKey: weekEndRaw } = weekRangeOf(selDate);
+    /**
+     * 统计区间只到今天：本周还没过完时（比如周三），周四到周日的计划不能进分母，
+     * 否则每周一打开都是「0/6」，像是欠了一整周。
+     * 整周都在未来时区间自然为空（start > end），落到右下的「已排 N 条」分支。
      */
-    const month = schedules.filter(
-      (s) => s.date.startsWith(monthPrefix) && s.date <= todayKey,
-    );
-    // 训练和休息分开算：休息日不算「练了一次」，否则进度会被休息撑虚
-    const monthTrain = month.filter(isTraining);
+    const weekEnd = weekEndRaw > todayKey ? todayKey : weekEndRaw;
+    /*
+     * 完成数按**组**算，和积累页「本周执行」、报告页环形同一个函数。
+     * 为什么不用「日程条数」：一条日程里两项、做完一项在条口径里是 0%，
+     * 而首页这个分数点进去就是报告页，两处必须能对上。
+     */
+    const exec = executionInRange(schedules, trainedDays, weekStart, weekEnd);
+    const weekAll = schedules.filter((s) => s.date >= weekStart && s.date <= weekEndRaw);
+    const weekDue = weekAll.filter((s) => s.date <= todayKey);
+    const weekRest = weekDue.filter((s) => !isTraining(s)).length;
     /**
      * 距离「最近一次动」过了几天：用来区分「第一次来」和「断了很久又回来」。
      * 只看今天之前的记录（今天的安排还没完成，不算动过）。
@@ -887,17 +894,21 @@ function CalendarScreen({
       : -1;
     return {
       streak,
-      monthDone: monthTrain.filter((s) => isFinished(s, todayKey)).length,
-      monthTotal: monthTrain.length,
-      monthRest: month.length - monthTrain.length,
+      weekDone: exec.doneSets,
+      weekTotal: exec.totalSets,
+      weekRest,
+      /** 这一周一共排了几条（含未来的天）：未来那一周没有"已完成"可谈，只能报计划数 */
+      weekPlanned: weekAll.length,
+      /** 整周都在未来：右侧不该说「还空着」，更不该让人「排一条」 */
+      weekIsFuture: weekStart > todayKey,
       daysSinceActive,
-      /** 选中的月是不是「今天所在的月」：决定右边说「本月」还是「当月」 */
-      isThisMonth: sel.y === today.getFullYear() && sel.m === today.getMonth(),
+      /** 选中的周是不是「今天所在的周」：决定右边说「本周」还是「当周」 */
+      isThisWeek: weekStart <= todayKey && todayKey <= weekEnd,
       /** 选中日期相对今天的位置：左边那句短话的语义完全由它决定 */
       isPastDay: dayKey < todayKey,
       isFutureDay: dayKey > todayKey,
     };
-  }, [schedules, sel, todayKey, dayKey, today, trainedDays]);
+  }, [schedules, sel, todayKey, dayKey, trainedDays]);
 
   /**
    * 这个人有没有「来过」的痕迹：排过日程，或者练过至少一次。
@@ -920,8 +931,8 @@ function CalendarScreen({
   const rightCta = useMemo((): 'report' | 'add' | null => {
     if (!hasRecord) return 'add';
     if (statsBar.isFutureDay && daySchedules.length === 0) return 'add';
-    if (statsBar.monthTotal > 0) return 'report';
-    if (statsBar.monthTotal === 0 && statsBar.monthRest === 0 && statsBar.isThisMonth) return 'add';
+    if (statsBar.weekTotal > 0) return 'report';
+    if (statsBar.weekTotal === 0 && statsBar.weekRest === 0 && statsBar.isThisWeek) return 'add';
     return null;
   }, [hasRecord, statsBar, daySchedules]);
 
@@ -1636,19 +1647,28 @@ function CalendarScreen({
                   style={styles.statsWeekCaret}
                 />
               </TouchableOpacity>
-            ) : statsBar.monthTotal === 0 ? (
-              // 这个月没有训练安排：先看有没有排休息（排了就不是「没安排」）
-              statsBar.monthRest > 0 ? (
+            ) : statsBar.weekTotal === 0 ? (
+              // 这一周没有已到期的训练：先看有没有排休息（排了就不是「没安排」）
+              statsBar.weekRest > 0 ? (
                 <Text style={styles.statsEmpty}>
-                  {`${statsBar.isThisMonth ? '本月' : '当月'}休息 ${statsBar.monthRest} 天`}
+                  {`${statsBar.isThisWeek ? '本周' : '当周'}休息 ${statsBar.weekRest} 天`}
                 </Text>
-              ) : statsBar.isThisMonth ? (
+              ) : statsBar.weekIsFuture && statsBar.weekPlanned > 0 ? (
                 /*
-                  本月一条训练都没有。
-                  左边那句已经在说「这天没排」，这里不能再陈述一遍「这个月也空」——
+                  整周都在未来。原来这里会落到「排一条，点亮今天」——
+                  那天明明已经排了三条，却说没人安排，点进去还会重复新建。
+                  未来那一周没有"完成"可谈，就只报计划数。
+                */
+                <Text style={styles.statsEmpty}>
+                  {`已排 ${statsBar.weekPlanned} 条`}
+                </Text>
+              ) : statsBar.isThisWeek ? (
+                /*
+                  本周一条训练都没有。
+                  左边那句已经在说「这天没排」，这里不能再陈述一遍「这一周也空」——
                   同一个意思说两遍，而且上一版写的「下滑开始安排运动吧」是句滑不动的指令
-                  （空月时内容常常不足一屏，ScrollView 根本不滚）。
-                  所以右边只给动作：点一下就以选中的那天为日期新建，和「本月 3/7 ›」同一副长相。
+                  （空周时内容常常不足一屏，ScrollView 根本不滚）。
+                  所以右边只给动作：点一下就以选中的那天为日期新建，和「本周 3/7 ›」同一副长相。
                 */
                 <TouchableOpacity
                   style={styles.statsWeekRow}
@@ -1666,28 +1686,28 @@ function CalendarScreen({
                 </TouchableOpacity>
               ) : (
                 <Text style={styles.statsEmpty}>
-                  {statsBar.isPastDay ? '那月是空的' : '还空着'}
+                  {statsBar.isPastDay ? '那周是空的' : '还空着'}
                 </Text>
               )
             ) : (
               /*
-                只留一行「本月 3/7 ›」，去掉那条 4px 进度条 ——
+                只留一行「本周 3/7 ›」，去掉那条 4px 进度条 ——
                 进度条比例要靠它自己算，读起来是第二道算术题；
                 而「3/7」本身既是数据，又是进分析页的入口。
-                点进去会带着这个月一起过去，报告页直接定位到同一个月，两个数字必然一致。
+                点进去会带着选中的那天一起过去，报告页直接定位到同一周，两个数字必然一致。
               */
               <TouchableOpacity
                 style={styles.statsWeekRow}
                 activeOpacity={0.6}
-                onPress={() => onOpenReport?.({ y: sel.y, m: sel.m })}
+                onPress={() => onOpenReport?.({ y: sel.y, m: sel.m, d: sel.d })}
                 hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
               >
-                {/* 选中历史月还说「本月」就是错的，按是否本月切换措辞 */}
+                {/* 选中的不是本周还说「本周」就是错的，按是否本周切换措辞 */}
                 <Text style={styles.statsWeekText}>
-                  {statsBar.isThisMonth ? '本月' : '当月'}
+                  {statsBar.isThisWeek ? '本周' : '当周'}
                 </Text>
                 <Text style={styles.statsWeekNum}>
-                  {statsBar.monthDone}<Text style={styles.statsWeekTotal}>/{statsBar.monthTotal}</Text>
+                  {statsBar.weekDone}<Text style={styles.statsWeekTotal}>/{statsBar.weekTotal}</Text>
                 </Text>
                 <Ionicons
                   name="chevron-forward"

@@ -17,6 +17,7 @@ import {
 } from './src/notifications';
 import { parseDateKey, dateKeyOf, completedStreak, isFinished, timeToMinutes, repeatDates } from './src/utils/date';
 import { trainingStreak } from './src/utils/streak';
+import { weekExecution } from './src/growth';
 import { completeTick } from './src/utils/haptics';
 import BottomNav, { TabKey } from './src/components/BottomNav';
 import DatePickerSheet from './src/components/DatePickerSheet';
@@ -384,11 +385,11 @@ export default function App() {
    */
   const reportFrom = useRef<Page>('profile');
   /**
-   * 报告页要打开哪个月。
-   * 首页数据条写「本月 3/7」并带着月份进来 → 这里存那个月，报告页直接定位过去；
-   * 从「我的」等其它入口进来 → 留 null，报告页落到今天所在的月。
+   * 报告页要打开哪一天（由它推出那一周 / 那个月）。
+   * 首页数据条写「本周 3/5」并带着选中日期进来 → 这里存那天，报告页直接定位到同一周；
+   * 从「我的」等其它入口进来 → 留 null，报告页落到今天所在的那一周。
    */
-  const reportYm = useRef<{ y: number; m: number } | null>(null);
+  const reportAnchor = useRef<{ y: number; m: number; d: number } | null>(null);
 
   /**
    * 二级页面是否盖在主界面上：只用来决定主界面吃不吃触摸，不做视觉。
@@ -937,15 +938,21 @@ export default function App() {
     /*
      * 只算已到期的：排了一整年之后，"总日程 370、已完成 12"会把这一页说成灾难现场，
      * 而真实情况是剩下 358 条还没到日子。
+     *
+     * 也**只算训练日程**：休息日到了那天就自动算完成，混进来会把「已完成」撑虚 ——
+     * 用户会以为自己练了 12 次，其实里面有一半是不用练的日子。
+     * 和首页数据条、报告页一样，休息日只参与连击，不参与完成数。
      */
-    const due = schedules.filter((s) => s.date <= nowKey);
+    const due = schedules.filter((s) => s.date <= nowKey && s.type !== 'rest');
     const done = due.filter((s) => isFinished(s, nowKey));
     /**
-     * 本月摘要：卡片上先给一句结论（本月完成率），点进报告页才看细节。
-     * 用 dateKeyOf 截前 7 位做月份前缀，和日程存的 "YYYY-MM-DD" 口径一致。
+     * 本周执行率：**和报告页、积累页同一个函数**（按组算）。
+     *
+     * 这张卡片下面写着「数据报告」，点了进的就是报告页；
+     * 这里若用「本月日程条数」算，会和报告页首屏（本周执行率）对不上 ——
+     * 用户点进去第一件事就是拿这两个数字比。
      */
-    const monthPrefix = nowKey.slice(0, 7);
-    const month = due.filter((s) => s.date.startsWith(monthPrefix));
+    const week = weekExecution(schedules, trainedDays);
     return {
       total: due.length,
       done: done.length,
@@ -955,8 +962,8 @@ export default function App() {
        * 于是「首页连击 12 天、我的页 9 天」，同一个人两页两个数。
        */
       streak: trainingStreak(schedules, trainedDays, nowKey),
-      monthTotal: month.length,
-      monthDone: month.filter((s) => isFinished(s, nowKey)).length,
+      weekDone: week.doneSets,
+      weekTotal: week.totalSets,
     };
   }, [schedules, trainedDays]);
 
@@ -1268,13 +1275,13 @@ export default function App() {
   const openProfileEdit = useCallback(() => setPage('profileEdit'), []);
   /** 报告页两个入口：从「我的」进，返回回「我的」；从首页数据条进，返回回首页 */
   const openReport = useCallback(() => {
-    reportYm.current = null;
+    reportAnchor.current = null;
     reportFrom.current = 'profile';
     setPage('report');
   }, []);
-  const openReportFromMain = useCallback((ym?: { y: number; m: number }) => {
-    // 首页把「它刚才在看的那个月」交过来，报告页照这个月打开，两边数字必然一致
-    reportYm.current = ym ?? null;
+  const openReportFromMain = useCallback((date?: { y: number; m: number; d: number }) => {
+    // 首页把「它选中的那一天」交过来，报告页照那天所在的周打开，两边数字必然一致
+    reportAnchor.current = date ?? null;
     reportFrom.current = 'main';
     setPage('report');
   }, []);
@@ -1568,8 +1575,9 @@ export default function App() {
           >
             <ReportScreen
               schedules={schedules}
+              trainedDays={trainedDays}
               visible={page === 'report'}
-              initialYm={reportYm.current ?? undefined}
+              initialDate={reportAnchor.current ?? undefined}
               onBack={goBack}
             />
           </SlideScreen>
