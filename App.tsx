@@ -843,6 +843,19 @@ export default function App() {
     together: totals.bestTogether60?.count ?? 0,
   }), [totals.bestAlternate30, totals.bestTogether60]);
 
+  /**
+   * 今天有没有有效训练记录（至少跳了 1 个）。
+   *
+   * 首页火焰用它：只要今天运动了就点亮，不要求把清单上的每一项都勾完 ——
+   * 练了 3 项里的 1 项也是练了。0 个的记录不算（和累计口径同一道门槛）。
+   */
+  const trainedToday = useMemo(() => {
+    const key = dateKeyOf(new Date());
+    return workouts.some(
+      (w) => isEffectiveWorkout(w) && dateKeyOf(new Date(w.at)) === key,
+    );
+  }, [workouts]);
+
   /** 训练记录是否已从盘上读完：累计数据要等它和日程都就位才能校准 */
   const [workoutsReady, setWorkoutsReady] = useState(false);
   /** 累计数据只初始化一次，之后靠 applyWorkout / markDayActive 增量维护 */
@@ -1213,6 +1226,7 @@ export default function App() {
         <TabPane active={tab === 'calendar'}>
           <CalendarScreen
             schedules={schedules}
+            trainedToday={trainedToday}
             initialDate={jumpDate}
             onOpenProfile={openProfile}
             onOpenAdd={openAdd}

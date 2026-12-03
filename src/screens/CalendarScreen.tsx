@@ -19,6 +19,13 @@ import RotatingText from '../components/RotatingText';
 type Props = {
   /** 全部日程（本页按选中日期过滤并排序） */
   schedules: Schedule[];
+  /**
+   * 今天有没有有效训练记录（至少跳了 1 个）。
+   *
+   * 首页火焰的点亮依据之一：只要今天运动了就算，不要求把清单上的每一项都勾完 ——
+   * 练了 3 项里的 1 项也是练了，不能因为剩下 2 项没做就把火苗按灭。
+   */
+  trainedToday?: boolean;
   /** 初始显示日期，默认今天（新增日程后跳到对应日期用） */
   initialDate?: { y: number; m: number; d: number };
   onOpenProfile: () => void;
@@ -524,7 +531,7 @@ const MonthGrid = memo(function MonthGrid({
 function CalendarScreen({
   onOpenProfile, onOpenAdd, onOpenDetail, onOpenPicker, onSelectDate,
   onOpenSettings, schedules, initialDate, onToggleComplete, avatar,
-  onGoTrain, onAddAt, onOpenReport, onAddQuick, onFrost,
+  onGoTrain, onAddAt, onOpenReport, onAddQuick, onFrost, trainedToday = false,
 }: Props) {
   const today = useMemo(() => new Date(), []);
   // 长按新建：用 ref 中转，保持 pressDayLong 的 useCallback 引用稳定
@@ -838,7 +845,16 @@ function CalendarScreen({
   // 首页写 3/7、报告页写 12/20，两个数字对不上，用户会以为数据错了。
   const statsBar = useMemo(() => {
     const done = schedules.filter((s) => isFinished(s, todayKey));
-    const streak = completedStreak(done.map((s) => s.date));
+    const doneDates = done.map((s) => s.date);
+    const baseStreak = completedStreak(doneDates);
+    /*
+     * 连击的口径：已完成日程（休息日也算，那是计划内的恢复）+ 今天有训练记录。
+     * completedStreak 今天没勾就从昨天往前数，所以「今天练了但没勾日程」要手动 +1，
+     * 否则会出现「火焰亮了、连击数却没把今天算进去」这种自相矛盾的样子。
+     */
+    const streak = trainedToday && !doneDates.includes(todayKey)
+      ? baseStreak + 1
+      : baseStreak;
     // 月前缀用 dateKey 生成，省掉手写补零：'2026-11'
     const monthPrefix = dateKey(sel.y, sel.m, 1).slice(0, 7);
     const month = schedules.filter((s) => s.date.startsWith(monthPrefix));
@@ -869,7 +885,7 @@ function CalendarScreen({
       isPastDay: dayKey < todayKey,
       isFutureDay: dayKey > todayKey,
     };
-  }, [schedules, sel, todayKey, dayKey, today]);
+  }, [schedules, sel, todayKey, dayKey, today, trainedToday]);
 
   /**
    * 有没有过日程记录：休息日也算（它同样是一条排过的安排，说明这个人来过），
@@ -1015,9 +1031,10 @@ function CalendarScreen({
     }
 
     // 今天：火焰三态，严格对应「今天做到了没有」
-    // ① 今天已经算完成（训练勾了，或今天本来就是休息日）→ 实心，真的点亮了
-    if (doneCount > 0) {
-      const restOnlyToday = trainTotal === 0 && total > 0;
+    // ① 今天已经算完成（训练勾了 / 今天的休息日已到 / 有训练记录）→ 实心，真的点亮了
+    if (doneCount > 0 || trainedToday) {
+      // 只有"今天光有休息日程、也没真练"才算纯休息日；真练过就不能说「该歇就歇」
+      const restOnlyToday = trainTotal === 0 && total > 0 && !trainedToday;
       return {
         icon: 'flame', color: C.fire, flame: 'solid',
         prefix: '连击', num: String(statsBar.streak), unit: '天',
@@ -1063,7 +1080,7 @@ function CalendarScreen({
       subPool: buildPool(hasRecord ? EMPTY_TODAY_SUBS : NEW_USER_SUBS),
       firstVisit: !hasRecord,
     };
-  }, [daySchedules, statsBar, hasRecord, rightCta, dayKey, todayKey]);
+  }, [daySchedules, statsBar, hasRecord, rightCta, dayKey, todayKey, trainedToday]);
 
   const prevDate = new Date(view.y, view.m - 1, 1);
   const nextDate = new Date(view.y, view.m + 1, 1);
