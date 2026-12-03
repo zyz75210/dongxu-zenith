@@ -6,8 +6,9 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import HeaderCircle from '../components/HeaderCircle';
 import { C } from '../theme';
-import { pinSummary } from '../growth';
+import { pinSummary, weekSummary } from '../growth';
 import type { Totals } from '../totals';
+import type { Schedule } from '../data';
 import type { Workout } from '../workout';
 
 /**
@@ -25,8 +26,12 @@ import type { Workout } from '../workout';
 type Props = {
   /** 累计数据：置顶卡的四项全部来自它 */
   totals: Totals;
-  /** 训练记录：只用来画「近 14 天每日个数」那 14 根柱子 */
+  /** 训练记录：置顶卡的 14 根柱、跳绳卡的本周与 7 根柱都靠它 */
   workouts: Workout[];
+  /** 日程：连击天数要用它（清单里做了一组也算那天练过） */
+  schedules: Schedule[];
+  /** 有有效训练记录的日期：和首页数据条同一份，保证连击两边一致 */
+  trainedDays: Set<string>;
   /** 统一提示：这一版的入口都还没接，点哪里都走这里 */
   onSoon: (label: string) => void;
 };
@@ -92,11 +97,15 @@ const WIDGETS: Widget[] = [
     name: '跳绳积累',
     icon: 'jump-rope',
     size: 'wide',
-    desc: '每一次跳跃都算数',
-    total: '12,680',
-    today: '620',
-    streak: '9',
-    bars: [38, 55, 44, 70, 58, 86, 66],
+    /*
+     * 口径是「本周」而不是「累计」：累计跳绳已经在置顶卡最显眼的位置，
+     * 这张再放同一个数，一屏就说两遍同一件事。这里回答「这周练得怎么样」。
+     */
+    desc: '本周累计 · 近 7 天节奏',
+    total: '0',
+    today: '0',
+    streak: '0',
+    bars: [4, 4, 4, 4, 4, 4, 4],
   },
   {
     id: 'sportData',
@@ -150,13 +159,36 @@ const WIDGETS: Widget[] = [
   },
 ];
 
-function GrowthScreen({ totals, workouts, onSoon }: Props) {
+function GrowthScreen({ totals, workouts, schedules, trainedDays, onSoon }: Props) {
   /*
    * 置顶卡的数字全部现算：累计数据来自 totals（删记录不缩水的那一份），
    * 14 根柱来自训练记录（近 14 天每日个数）。
    * useMemo 依赖这两份数据，练完一次回来数字和柱子会一起更新。
    */
   const pin = useMemo(() => pinSummary(workouts, totals), [workouts, totals]);
+
+  /*
+   * 跳绳积累卡：本周个数 / 今日 / 连击 / 近 7 天。
+   * 全部来自实训记录，连击走 trainingStreak，和首页数据条同一份实现。
+   */
+  const week = useMemo(
+    () => weekSummary(workouts, schedules, trainedDays),
+    [workouts, schedules, trainedDays],
+  );
+
+  /** 把算出来的数字填回布局定义，卡片结构本身不动 */
+  const widgets = useMemo(
+    () => WIDGETS.map((w) => (w.id === 'jump'
+      ? {
+        ...w,
+        total: week.weekJumps,
+        today: String(week.todayJumps),
+        streak: String(week.streak),
+        bars: week.bars,
+      }
+      : w)),
+    [week],
+  );
 
   return (
     <ScrollView
@@ -271,7 +303,7 @@ function GrowthScreen({ totals, workouts, onSoon }: Props) {
       </View>
 
       <View style={styles.grid}>
-        {WIDGETS.map((w) => (
+        {widgets.map((w) => (
           <TouchableOpacity
             key={w.id}
             activeOpacity={0.94}

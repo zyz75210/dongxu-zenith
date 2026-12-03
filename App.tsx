@@ -1278,7 +1278,13 @@ export default function App() {
               />
             ) : k === 'growth' ? (
               // 积累页：置顶运动卡 + 等高组件网格。这一版入口全部未接，只给提示
-              <GrowthScreen totals={totals} workouts={workouts} onSoon={pressSoon} />
+              <GrowthScreen
+                totals={totals}
+                workouts={workouts}
+                schedules={schedules}
+                trainedDays={trainedDays}
+                onSoon={pressSoon}
+              />
             ) : (
               <FeatureScreen
                 title={featureConfig[k].title}

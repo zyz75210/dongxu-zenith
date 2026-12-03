@@ -9,9 +9,10 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { C, WEEK_DAYS } from '../theme';
 import { Schedule, ScheduleType, ItemType, ITEM_NAME, hasAnySetDone, itemProgress, normalizeScheduleType, resolveItems } from '../data';
 import {
-  buildMonthCells, Cell, completedStreak, dateKey, dateKeyOf, isFinished, parseDateInput, sameDay,
+  buildMonthCells, Cell, dateKey, dateKeyOf, isFinished, parseDateInput, sameDay,
   timeToMinutes, weekdayIndex,
 } from '../utils/date';
+import { trainingStreak } from '../utils/streak';
 import ScheduleCapsule from '../components/ScheduleCapsule';
 import StreakFlame, { streakSubPool } from '../components/StreakFlame';
 import RotatingText from '../components/RotatingText';
@@ -855,30 +856,11 @@ function CalendarScreen({
   // 为什么从「周」改成「月」：右边这行点了会进报告页，而报告页是按月算的，
   // 首页写 3/7、报告页写 12/20，两个数字对不上，用户会以为数据错了。
   const statsBar = useMemo(() => {
-    const done = schedules.filter((s) => isFinished(s, todayKey));
-    const doneDates = done.map((s) => s.date);
     /*
-     * 连击的口径：已完成日程（休息日也算，那是计划内的恢复）∪ 有效训练记录。
-     *
-     * 只认日程会出现「火焰亮着、连击却断了」这种自相矛盾 —— 他昨天真练了，
-     * 只是没勾日程。未来日期不进并集：还没到那天，不可能运动过。
+     * 连击只有一个标准：那天有没有练。具体来源见 trainingStreak ——
+     * 已完成日程 ∪ 有效记录 ∪ 清单里有组进度的日子，两边页面共用同一份实现。
      */
-    const activeDates = new Set<string>(doneDates);
-    trainedDays.forEach((d) => {
-      if (d <= todayKey) activeDates.add(d);
-    });
-    /*
-     * 再补一道：清单里有任何进度也算这天练过。
-     *
-     * 连击的唯一标准是「当天有没有练」，不看完成率、不看日程勾没勾。
-     * 一项 3 组只做了 1 组（itemProgress 会算成「这项没完成」），
-     * 但人确实来过 —— 只按整项算会让这种日子把连击断掉。
-     */
-    for (const s of schedules) {
-      if (s.date > todayKey) continue;
-      if (hasAnySetDone(resolveItems(s))) activeDates.add(s.date);
-    }
-    const streak = completedStreak([...activeDates]);
+    const streak = trainingStreak(schedules, trainedDays, todayKey);
     // 月前缀用 dateKey 生成，省掉手写补零：'2026-11'
     const monthPrefix = dateKey(sel.y, sel.m, 1).slice(0, 7);
     const month = schedules.filter((s) => s.date.startsWith(monthPrefix));

@@ -1,6 +1,8 @@
 import type { Workout } from './workout';
 import { formatTotalDuration, groupDigits, type Totals } from './totals';
 import { dateKeyOf } from './utils/date';
+import { trainingStreak } from './utils/streak';
+import type { Schedule } from './data';
 
 /**
  * 积累页置顶卡要显示的数字。
@@ -74,5 +76,71 @@ export function pinSummary(workouts: Workout[], totals: Totals, now = Date.now()
     bars: barHeights(vals),
     todayJumps: vals[vals.length - 1] ?? 0,
     hasAny: totals.totalJumps > 0 || totals.activeDays > 0,
+  };
+}
+
+/* ================= 跳绳积累卡（置顶卡下面第一张） ================= */
+
+/** 这张卡的柱状图天数：近 7 天，最后一根是今天 */
+export const WEEK_BAR_DAYS = 7;
+
+export type WeekSummary = {
+  /** 本周（周一起）跳绳个数，已加千分位 */
+  weekJumps: string;
+  /** 今天跳了多少个 */
+  todayJumps: number;
+  /** 当前连击天数，和首页数据条同一份实现 */
+  streak: number;
+  /** 近 7 天每日个数 → 柱高百分比，最后一根=今天 */
+  bars: number[];
+};
+
+/**
+ * 「跳绳积累」卡的数字。
+ *
+ * 为什么大数字是**本周**而不是累计：置顶卡已经把累计跳绳放在最显眼的位置，
+ * 这张再放同一个数，等于一屏说两遍同一件事，两张卡的分量互相抵消。
+ * 改成本周之后，置顶卡回答「一共攒了多少」，这张回答「这周练得怎么样」。
+ *
+ * 连续天数仍然复用 `trainingStreak`，不在这里另算一套 ——
+ * 两页各写一份的话，同一个用户会在首页和积累页看到两个不同的连击数。
+ */
+export function weekSummary(
+  workouts: Workout[],
+  schedules: Schedule[],
+  trainedDays: Set<string>,
+  now = Date.now(),
+): WeekSummary {
+  const base = new Date(now);
+  const todayKey = dateKeyOf(base);
+
+  // 本周一：getDay() 里周日是 0，先挪成「周一=0」再回退
+  const dow = (base.getDay() + 6) % 7;
+  const monday = new Date(base.getFullYear(), base.getMonth(), base.getDate() - dow);
+  const weekStart = dateKeyOf(monday);
+
+  const keys: string[] = [];
+  for (let i = WEEK_BAR_DAYS - 1; i >= 0; i -= 1) {
+    keys.push(dateKeyOf(new Date(base.getFullYear(), base.getMonth(), base.getDate() - i)));
+  }
+
+  const perDay = new Map<string, number>();
+  let week = 0;
+  for (const w of workouts) {
+    const n = Math.max(0, Math.round(w.count || 0));
+    if (n <= 0) continue;
+    const k = dateKeyOf(new Date(w.at));
+    perDay.set(k, (perDay.get(k) ?? 0) + n);
+    // 本周区间：不设上界会漏掉未来日期的异常记录；这里只认到今天
+    if (k >= weekStart && k <= todayKey) week += n;
+  }
+
+  const vals = keys.map((k) => perDay.get(k) ?? 0);
+
+  return {
+    weekJumps: groupDigits(week),
+    todayJumps: perDay.get(todayKey) ?? 0,
+    streak: trainingStreak(schedules, trainedDays, todayKey),
+    bars: barHeights(vals),
   };
 }
