@@ -264,7 +264,8 @@ export function planToSchedules(
     const end = addMinutes(start, estimateMinutes(day));
 
     if (day.rest || day.items.length === 0) {
-      out.push({ date, title: '休息日', start, end, type: 'rest' });
+      // 休息日不提醒：它不是"要做的事"，提醒了只会变成噪音
+      out.push({ date, title: '休息日', start, end, type: 'rest', remind: false });
       continue;
     }
 
@@ -297,6 +298,12 @@ export function planToSchedules(
       start,
       end,
       type: 'train',
+      /*
+       * 规划排出的训练要带提醒，和「新建日程」里的默认值保持一致。
+       * 原来这里没写 remind，generate 出来的 200 多条日程永远静音 ——
+       * 用户排了一整年计划，到点却一条推送都没有，还以为提醒坏了。
+       */
+      remind: true,
       items,
       // 顶层三件套跟着首项写：resolveItems 的兜底来源，也兼容只认旧字段的逻辑
       ...(lead ? {

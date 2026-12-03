@@ -976,6 +976,7 @@ export default function App() {
       streak: trainingStreak(schedules, trainedDays, nowKey),
       weekDone: week.doneSets,
       weekTotal: week.totalSets,
+      weekDays: week.activeDays,
       /**
        * 设置页「历史日程」右侧那个数：只数到今天的。
        * 传 schedules.length 会把未来一年排好的计划也算进"历史"，点进去却看不到它们。

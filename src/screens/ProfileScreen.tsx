@@ -14,6 +14,8 @@ type Props = {
     total: number; done: number; streak: number;
     /** 本周已完成组数 / 计划组数（和首页「本周 x/y」、报告页环形同一口径） */
     weekDone: number; weekTotal: number;
+    /** 本周真正练过的天数（没有计划、但从训练页直接练的日子也算） */
+    weekDays: number;
   };
   /** 进数据报告页 */
   onOpenReport: () => void;
@@ -102,7 +104,10 @@ function ProfileScreen({
   const reportSub =
     stats.weekTotal > 0
       ? `本周 ${stats.weekDone}/${stats.weekTotal} 组`
-      : '本周还没排计划';
+      // 没排计划但真练过：直接说「没排计划」会否掉他刚做完的那几次训练
+      : stats.weekDays > 0
+        ? `本周练了 ${stats.weekDays} 天`
+        : '本周还没排计划';
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
