@@ -20,7 +20,7 @@ import { dateKeyOf } from './utils/date';
  * ## 四个累计的口径
  *
  *   totalJumps     所有模式的个数相加（花样跳、自由跳也算跳了）
- *   totalSessions  只算「定时跳 + 定数跳」——这两个是有成绩的正式训练
+ *   totalSessions  真跳了就算一次（定时 / 定数 / 花样 / 自由）
  *   totalDuration  同上，只累加这两种模式的实际用时（秒），不用计划时长
  *   activeDays     按天去重，两条路任意一条成立就算一天（见下）
  *
@@ -78,9 +78,9 @@ export type Totals = {
   v: number;
   /** 历史累计跳绳个数：每练一次就加，只增不减 */
   totalJumps: number;
-  /** 历史累计训练时长（秒）：只算定时跳 + 定数跳的实际用时 */
+  /** 历史累计训练时长（秒）：只算定时跳 + 定数跳的实际用时（花样/自由时长容易失真） */
   totalDuration: number;
-  /** 历史累计训练次数：只算定时跳 + 定数跳 */
+  /** 历史累计训练次数：真跳了就算一次（含花样 / 自由），0 个的不算 */
   totalSessions: number;
   /** 累计运动天数 = activeDayKeys.length，单独存一份方便直接读 */
   activeDays: number;
@@ -116,10 +116,14 @@ export const EMPTY_TOTALS: Totals = {
 };
 
 /**
- * 这一次训练算不算「正式训练」——决定时长和次数要不要累加。
+ * 这一次训练有没有「可比的标准时长」——只决定**时长**要不要累加。
  *
- * 定时跳、定数跳都有明确的目标和成绩；花样跳 / 自由跳是练感觉的，
- * 没有可比的目标值，只进总个数，不进次数和时长。
+ * 定时跳、定数跳有明确目标，那一分一秒是练出来的；
+ * 花样跳 / 自由跳没有标准目标值，时长容易失真（自由跳开着计时放一边），
+ * 所以它们进个数、进次数，但**不进时长**。
+ *
+ * 2026-12-04 之前这两类连「次数」都不算 —— 练了 30 分钟花样跳，
+ * 积累页的训练次数还是 0。用户明确要「花样和自由也算训练次数」，改成现在这样。
  */
 export function isCountedMode(mode: Workout['mode']): boolean {
   return mode === 'timer' || mode === 'count';
@@ -227,16 +231,18 @@ function countedSlotOf(w: Workout): 'alt' | 'tog' | null {
 export function applyWorkout(t: Totals, w: Workout): Totals {
   const day = dateKeyOf(new Date(w.at));
   const effective = isEffectiveWorkout(w);
-  // 有成绩、并且真的跳了，才进次数 / 时长
-  const counts = effective && isCountedMode(w.mode);
+  /** 时长：只认有标准目标的定时 / 定数 */
+  const timed = effective && isCountedMode(w.mode);
+  /** 次数：只要真跳了就算一次训练（花样 / 自由也算） */
+  const session = effective;
 
   const next: Totals = {
     ...t,
     v: TOTALS_VERSION,
     totalJumps: t.totalJumps + Math.max(0, Math.round(w.count || 0)),
     // 实际用时，不是计划时长；duration 老记录偶尔会是 0，按 0 加
-    totalDuration: t.totalDuration + (counts ? Math.max(0, Math.round(w.duration || 0)) : 0),
-    totalSessions: t.totalSessions + (counts ? 1 : 0),
+    totalDuration: t.totalDuration + (timed ? Math.max(0, Math.round(w.duration || 0)) : 0),
+    totalSessions: t.totalSessions + (session ? 1 : 0),
     bestAlternate30: t.bestAlternate30,
     bestTogether60: t.bestTogether60,
     bestAlternateCount: t.bestAlternateCount,
@@ -328,10 +334,9 @@ export function migrateTotals(
 
       daysWithEffective.add(day);
       days.add(day);
-      if (isCountedMode(w.mode)) {
-        duration += Math.max(0, Math.round(w.duration || 0));
-        sessions += 1;
-      }
+      // 次数认所有有效记录（花样 / 自由也算），时长只认定时 / 定数
+      sessions += 1;
+      if (isCountedMode(w.mode)) duration += Math.max(0, Math.round(w.duration || 0));
     }
 
     for (const s of schedules) {

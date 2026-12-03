@@ -967,6 +967,16 @@ export default function App() {
     );
   }, [schedules, trainedDays]);
 
+  /** 本月训练次数：从按天汇总加，不读明细（明细会被 300 条上限裁掉） */
+  const monthSessions = useMemo(() => {
+    const prefix = dateKeyOf(new Date()).slice(0, 7);
+    let n = 0;
+    for (const [day, st] of Object.entries(daily)) {
+      if (day.startsWith(prefix)) n += st.n;
+    }
+    return n;
+  }, [daily]);
+
   const profileStats = useMemo(() => {
     // 休息日不需要用户勾，日期到了就算完成 —— 统一走 isFinished，避免和首页口径不一致
     const nowKey = dateKeyOf(new Date());
@@ -1807,6 +1817,7 @@ export default function App() {
               totals={totals}
               onResetTotals={resetTotals}
               streakBest={streakBest}
+              monthSessions={monthSessions}
             />
           </SlideScreen>
       </BlurTargetView>

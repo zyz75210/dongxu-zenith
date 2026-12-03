@@ -16,7 +16,8 @@ import type { Workout } from './workout';
  * 这一层只存「每天三个数」，一年 365 条、几 KB，永不裁剪：
  *   · jumps  当天跳绳个数（所有模式都算，和柱状图同口径）
  *   · dur    当天训练时长，秒（只算定时 / 定数，和 totals.totalDuration 同口径）
- *   · n      当天训练次数（只算定时 / 定数，和 totals.totalSessions 同口径）
+ *           —— 花样 / 自由只进次数，不进时长
+ *   · n      当天训练次数（真跳了就算：定时 / 定数 / 花样 / 自由，和 totals.totalSessions 同口径）
  *
  * ## 和明细的关系
  * 明细负责「我 11 月 23 日那三组各跳了多少」，这里只负责「那天一共跳了多少」。
@@ -47,20 +48,23 @@ type Payload = { v: number; days: DailyMap };
 /**
  * 把一条训练记录并进当天汇总（返回新对象，不改入参）。
  *
- * 口径和 `applyWorkout` 严格对齐：个数无条件累加，时长 / 次数只认
- * 「有效记录 + 定时跳/定数跳」。两边若各写一套，累计和按天会互相打架。
+ * 口径和 `applyWorkout` 严格对齐：个数无条件累加，时长只认「有效 + 定时/定数」，
+ * 次数认所有「有效」记录（花样 / 自由也算一次训练）。
+ * 两边若各写一套，累计和按天会互相打架。
  */
 export function addWorkoutToDaily(map: DailyMap, w: Workout): DailyMap {
   const day = dateKeyOf(new Date(w.at));
   const prev = map[day] ?? { jumps: 0, dur: 0, n: 0 };
-  const counted = isEffectiveWorkout(w) && isCountedMode(w.mode);
+  const effective = isEffectiveWorkout(w);
+  // 和 totals 完全一致：时长只认定时/定数，次数认所有真跳过的记录
+  const timed = effective && isCountedMode(w.mode);
 
   return {
     ...map,
     [day]: {
       jumps: prev.jumps + Math.max(0, Math.round(w.count || 0)),
-      dur: prev.dur + (counted ? Math.max(0, Math.round(w.duration || 0)) : 0),
-      n: prev.n + (counted ? 1 : 0),
+      dur: prev.dur + (timed ? Math.max(0, Math.round(w.duration || 0)) : 0),
+      n: prev.n + (effective ? 1 : 0),
     },
   };
 }

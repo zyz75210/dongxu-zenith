@@ -22,7 +22,7 @@ export type PinSummary = {
   totalJumps: string;
   /** 累计训练时长，已按分钟/小时换算 */
   duration: { num: string; unit: string };
-  /** 累计训练次数（只算定时跳 + 定数跳） */
+  /** 累计训练次数（真跳了就算一次，含花样 / 自由） */
   sessions: number;
   /** 累计运动天数 */
   days: number;

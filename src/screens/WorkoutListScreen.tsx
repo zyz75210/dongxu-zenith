@@ -79,6 +79,11 @@ type Props = {
   /** 清零累计数据（编辑模式里明确确认后才调） */
   onResetTotals: () => void;
   /**
+   * 本月训练次数：由 App 从按天汇总（daily）加出来的。
+   * 不在这里用明细现算 —— 明细只留 300 条，跨月时会被裁，数字会变小。
+   */
+  monthSessions: number;
+  /**
    * 历史最长连击（只数训练日，休息日只接不数）。
    * 由 App 用和积累页同一个函数算好传进来 ——
    * 本页若自己按训练记录再数一遍，只排计划、不进训练页的用户会看到一个偏小的数。
@@ -116,7 +121,8 @@ function groupTitleOf(key: string, now: Date): string {
  * 累计数据**不开放手改** —— 那一屏只提供一个「历史记录归零」，避免数字被改得对不上记录。
  */
 function WorkoutListScreen({
-  active, workouts, totals, onBack, onRename, onDelete, onDeleteMany, onResetTotals, streakBest,
+  active, workouts, totals, onBack, onRename, onDelete, onDeleteMany, onResetTotals,
+  streakBest, monthSessions,
 }: Props) {
   /** 正在改名的记录；null = 弹窗关着 */
   const [renaming, setRenaming] = useState<Workout | null>(null);
@@ -587,14 +593,14 @@ function WorkoutListScreen({
               `只有标准档位参与评比：换脚跳 ${durationWord(STANDARD.alternate.timerTarget)} / ${STANDARD.alternate.countTarget} 个，`
               + `并脚跳 ${durationWord(STANDARD.together.timerTarget)} / ${STANDARD.together.countTarget} 个\n`
               + '最好成绩单独保存，删训练记录不会让它变小\n'
-              + '累计时长和次数只算定时跳、定数跳',
+              + '累计次数算所有跳法；时长只算定时跳、定数跳',
             )}
           >
             <View style={styles.sumRow}>
               <View style={styles.sumItem}>
                 <Text style={styles.sumLabel}>本月训练</Text>
                 <View style={styles.sumValueRow}>
-                  <Text style={styles.sumValue}>{stats.monthCount}</Text>
+                  <Text style={styles.sumValue}>{monthSessions}</Text>
                   <Text style={styles.sumUnit}>次</Text>
                 </View>
               </View>

@@ -206,28 +206,14 @@ export type StyleBest = {
 };
 
 export type WorkoutStats = {
-  /** 本月训练次数 */
-  monthCount: number;
-  /** 历史最长连续训练天数 */
-  streakDays: number;
-  /** 当前连续天数（今天或昨天练过才连着） */
-  currentStreak: number;
+  /*
+   * 只剩最好成绩。
+   * 「本月次数 / 最长连续 / 当前连续」都挪走了 —— 它们该由按天汇总（daily）算，
+   * 而这里只有最多 300 条明细，算出来的数会随裁剪变小。
+   * 留一个按明细算的口径在这儿，迟早又被谁拿来用错。
+   */
   best: Record<JumpStyle, StyleBest>;
 };
-
-const pad2 = (n: number) => (n < 10 ? `0${n}` : `${n}`);
-
-/** 本地日期键：2026-11-26 */
-function dayKeyOf(at: number) {
-  const d = new Date(at);
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-}
-
-/** 日期键 → 天序号。用 UTC 算，避开夏令时/时区把差值算成 23 或 25 小时 */
-function dayIndex(key: string) {
-  const [y, m, d] = key.split('-').map(Number);
-  return Math.floor(Date.UTC(y, (m || 1) - 1, d || 1) / 86400000);
-}
 
 /**
  * 把训练记录算成成绩页顶部那几个数。
@@ -235,38 +221,7 @@ function dayIndex(key: string) {
  * 全部按本地日期算 —— 用户眼里的"今天"是手机上的今天，
  * 用 UTC 会让晚上练的算到明天去。
  */
-export function computeStats(list: Workout[], now = Date.now()): WorkoutStats {
-  const today = new Date(now);
-  const monthPrefix = `${today.getFullYear()}-${pad2(today.getMonth() + 1)}`;
-
-  let monthCount = 0;
-  for (const w of list) {
-    if (dayKeyOf(w.at).startsWith(monthPrefix)) monthCount += 1;
-  }
-
-  // 连续天数：先去重再排序，找最长的一段连续整数
-  const days = [...new Set(list.map((w) => dayKeyOf(w.at)))]
-    .map(dayIndex)
-    .sort((a, b) => a - b);
-
-  let streakDays = 0;
-  let run = 0;
-  let prev = Number.NaN;
-  for (const d of days) {
-    run = d === prev + 1 ? run + 1 : 1;
-    if (run > streakDays) streakDays = run;
-    prev = d;
-  }
-
-  // 当前连续：从今天（或昨天）往前数，断了就停
-  const todayIdx = dayIndex(dayKeyOf(now));
-  const daySet = new Set(days);
-  let currentStreak = 0;
-  let cursor = daySet.has(todayIdx) ? todayIdx : todayIdx - 1;
-  while (daySet.has(cursor)) {
-    currentStreak += 1;
-    cursor -= 1;
-  }
+export function computeStats(list: Workout[]): WorkoutStats {
 
   const best: Record<JumpStyle, StyleBest> = {
     together: { timer: null, count: null },
@@ -292,5 +247,5 @@ export function computeStats(list: Workout[], now = Date.now()): WorkoutStats {
     }
   }
 
-  return { monthCount, streakDays, currentStreak, best };
+  return { best };
 }
