@@ -49,10 +49,12 @@ import {
 import ContentScreen from './src/screens/ContentScreen';
 import GrowthScreen from './src/screens/GrowthScreen';
 import GradeMapScreen from './src/screens/GradeMapScreen';
+import SpeedMapScreen from './src/screens/SpeedMapScreen';
 import CountScreen from './src/screens/CountScreen';
 import {
   loadGradeProgress, saveGradeProgress, stageStats,
 } from './src/content/gradeProgress';
+import type { SpeedMode } from './src/content/speedGrades';
 
 // 尚未开发的功能页配置（训练 / 内容 / 积累都已经是真实页面，只剩「星球」还走这个占位模板）
 const featureConfig: Record<string, {
@@ -74,7 +76,7 @@ const featureConfig: Record<string, {
 // 页面类型：主界面 / 添加 / 详情 / 我的 / 资料编辑 / 设置 / 历史日程 / 段位地图
 type Page =
   | 'main' | 'add' | 'detail' | 'profile' | 'profileEdit' | 'report' | 'settings'
-  | 'history' | 'grades' | 'jump' | 'workouts';
+  | 'history' | 'grades' | 'speedMap' | 'jump' | 'workouts';
 
 // 四个功能页的顺序（切 tab 时按需挂载、挂载后常驻）
 const FEATURE_TABS: TabKey[] = ['train', 'planet', 'content', 'growth'];
@@ -430,7 +432,7 @@ export default function App() {
       // 设置页可能从日历首页的齿轮进，也可能从"我的"进，各回各家
       if (p === 'settings') return settingsFrom.current;
       // 段位地图只从「内容」页进，返回就是主界面（内容 tab 还在原位）
-      if (p === 'grades') return 'main';
+      if (p === 'grades' || p === 'speedMap') return 'main';
       return 'main';
     });
     setEditingId(null);
@@ -781,6 +783,12 @@ export default function App() {
    */
   const [totals, setTotals] = useState<Totals>(EMPTY_TOTALS);
 
+  /** 首页速度卡与速度地图共用同一份最高成绩，避免两处口径不一致 */
+  const speedBest = useMemo(() => ({
+    alternate: totals.bestAlternate30?.count ?? 0,
+    together: totals.bestTogether60?.count ?? 0,
+  }), [totals.bestAlternate30, totals.bestTogether60]);
+
   useEffect(() => {
     void loadWorkouts().then((list) => {
       setWorkouts(list);
@@ -1078,6 +1086,12 @@ export default function App() {
   }, []);
   /** 内容库 → 段位地图（内容 tab 上的大卡点进来） */
   const openGrades = useCallback(() => setPage('grades'), []);
+  /** 速度地图：记住从哪个跳法进来，地图页首屏直接选中它 */
+  const speedMapMode = useRef<SpeedMode>('alternate');
+  const openSpeedMap = useCallback((mode: SpeedMode) => {
+    speedMapMode.current = mode;
+    setPage('speedMap');
+  }, []);
   /** 段位地图里标记 / 取消「已掌握」。通关要整段掌握，但只要上一段过半，下一段就能挑战 */
   const toggleGradeAction = useCallback((key: string) => {
     gradeTouched.current = true;
@@ -1162,7 +1176,9 @@ export default function App() {
               // 内容库：段位大卡 → 段位地图，底部留白给后续板块
               <ContentScreen
                 stats={gradeStat}
+                best={speedBest}
                 onOpenMap={openGrades}
+                onOpenSpeedMap={openSpeedMap}
                 onSoon={pressSoon}
               />
             ) : k === 'growth' ? (
@@ -1292,6 +1308,20 @@ export default function App() {
             <GradeMapScreen
               done={gradeDoneSet}
               onToggle={toggleGradeAction}
+              onBack={goBack}
+            />
+          </SlideScreen>
+
+          {/* 速度段位地图：从首页速度卡进，换脚 / 并脚各有九段 */}
+          <SlideScreen
+            visible={page === 'speedMap'}
+            topInset={topInset}
+            bottomInset={bottomInset}
+          >
+            <SpeedMapScreen
+              key={speedMapMode.current}
+              best={speedBest}
+              initialMode={speedMapMode.current}
               onBack={goBack}
             />
           </SlideScreen>

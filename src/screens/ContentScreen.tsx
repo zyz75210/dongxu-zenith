@@ -11,15 +11,19 @@ import { STAGES } from '../content/grades';
 import {
   type StageStat, isLit, stageStates, unlockNeed,
 } from '../content/gradeProgress';
+import {
+  SPEED_STAGES, type SpeedMode, speedLevel,
+} from '../content/speedGrades';
 
 type Props = {
   /** 每一段的「已掌握 / 总数」：点亮判断在 gradeProgress 里，这里只负责显示 */
   stats: StageStat[];
+  /** 换脚 30 秒 / 并脚 1 分钟的历史最高成绩 */
+  best: Record<SpeedMode, number>;
   onOpenMap: () => void;
+  onOpenSpeedMap: (mode: SpeedMode) => void;
   onSoon: (msg: string) => void;
 };
-
-type SpeedMode = 'alternate' | 'together';
 
 /** 换脚跳：单腿支撑、另一腿抬膝，手臂一前一后 */
 function AlternateIcon({ color }: { color: string }) {
@@ -97,16 +101,19 @@ function Rings() {
  * 两张主卡固定同高（200）：花样卡的信息行数比速度卡少，靠内部间距吸收差额，
  * 不能一张用 minHeight 一张用 height —— 那样任何一边文案换行都会把两张卡拉得一高一低。
  *
- * 速度卡的两个跳法进度目前是 0：`zenith.speedGrades.v1` 还没接，0 是「尚未获得段位」
- * 的真实状态，不是示例值。等速度段位地图做完，把这里换成读取各自进度即可。
+ * 速度卡的两个段位来自 totals 的两个最高成绩：换脚 30 秒、并脚 1 分钟。
+ * 没有成绩时就是 0 段，不是示例值 —— 首页和地图读的是同一份数据。
  */
-function ContentScreen({ stats, onOpenMap, onSoon }: Props) {
+function ContentScreen({
+  stats, best, onOpenMap, onOpenSpeedMap, onSoon,
+}: Props) {
   const total = STAGES.length;
+  const speedTotal = SPEED_STAGES.length;
   const states = stageStates(stats);
   const litCount = stats.filter(isLit).length;
 
   const [speedMode, setSpeedMode] = useState<SpeedMode>('alternate');
-  const speedLv = 0;
+  const speedLv = speedLevel(best[speedMode], speedMode);
 
   // 当前该看哪一段：第一个还没通关的段；全部通关时停在最后一段
   const firstOpen = states.findIndex((s) => s !== 'done');
@@ -232,7 +239,7 @@ function ContentScreen({ stats, onOpenMap, onSoon }: Props) {
             </View>
             <Text style={styles.badgeText}>速度跳绳 · 段位体系</Text>
             <View style={styles.pill}>
-              <Text style={styles.pillText}>{modeWord} {speedLv} / {total} 段</Text>
+              <Text style={styles.pillText}>{modeWord} {speedLv} / {speedTotal} 段</Text>
             </View>
           </View>
 
@@ -272,9 +279,9 @@ function ContentScreen({ stats, onOpenMap, onSoon }: Props) {
 
           {/* 段位进度独立成行，不嵌进跳法按钮；阶梯样式与花样卡一致，按行内空间缩放 */}
           <View style={styles.speedFoot}>
-            <Text style={styles.progText}>{modeWord}跳 {speedLv}/{total} 段</Text>
+            <Text style={styles.progText}>{modeWord}跳 {speedLv}/{speedTotal} 段</Text>
             <View style={styles.speedBars}>
-              {Array.from({ length: total }, (_, i) => (
+              {Array.from({ length: speedTotal }, (_, i) => (
                 <View
                   key={i}
                   style={[
@@ -288,9 +295,9 @@ function ContentScreen({ stats, onOpenMap, onSoon }: Props) {
             <TouchableOpacity
               style={styles.enter}
               activeOpacity={0.86}
-              onPress={() => onSoon('速度段位地图即将上线')}
+              onPress={() => onOpenSpeedMap(speedMode)}
               accessibilityRole="button"
-              accessibilityLabel="进入速度段位地图"
+              accessibilityLabel={`进入${modeWord}跳速度段位地图，当前 ${speedLv} 段`}
             >
               <Text style={styles.enterText}>进入地图</Text>
             </TouchableOpacity>
