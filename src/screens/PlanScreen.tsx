@@ -226,7 +226,7 @@ function PlanScreen({ config, onChange, onArrange, onCustomize, onBack }: Props)
         >
           <AiGradient />
           <View style={styles.aiIco}>
-            <Ionicons name="sparkles" size={15} color="#FFFFFF" />
+            <Ionicons name="sparkles" size={16} color="#FFFFFF" />
           </View>
           <View style={styles.aiText}>
             <Text style={styles.aiTitle}>按我的水平定制</Text>
@@ -532,26 +532,28 @@ const styles = StyleSheet.create({
   back: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { fontSize: 26, fontWeight: '800', color: C.text, letterSpacing: -0.3 },
   /* AI 定制入口：整页最跳的一块，深蓝渐变 + 阴影，和知识库主卡同一套色 */
+  /*
+   * 和下方「安排到日历」同尺寸同圆角（50 高 / 25 圆角），只换颜色：
+   * 上面这块是入口，用深蓝压住；下面是主操作，用亮蓝 H5B8DEF 提起来。
+   * 两块并排看是一套按钮语言，不会各长各的。
+   */
   aiCard: {
-    height: 62, borderRadius: 20, marginBottom: 24,
-    flexDirection: 'row', alignItems: 'center', gap: 11,
-    paddingHorizontal: 14, overflow: 'hidden',
-    boxShadow: '0 8px 20px rgba(21, 62, 130, 0.20)',
+    height: 50, borderRadius: 25, marginBottom: 24,
+    flexDirection: 'row', alignItems: 'center', gap: 9,
+    paddingHorizontal: 17, overflow: 'hidden',
+    boxShadow: '0 7px 18px rgba(21, 62, 130, 0.22)',
   },
-  aiIco: {
-    width: 32, height: 32, borderRadius: 11, flexShrink: 0,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    alignItems: 'center', justifyContent: 'center',
-  },
+  /* 裸图标，和 arrangeBtn 里那个 calendar-outline 一样，不套白底方块 */
+  aiIco: { width: 16, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   aiText: { flex: 1, minWidth: 0 },
   aiTitle: { fontSize: 12.5, fontWeight: '800', color: '#FFFFFF', letterSpacing: 0.2 },
-  aiSub: { fontSize: 9.5, color: 'rgba(255,255,255,0.80)', marginTop: 3 },
+  aiSub: { fontSize: 9, color: 'rgba(255,255,255,0.80)', marginTop: 2 },
   aiTag: {
-    height: 21, paddingHorizontal: 9, borderRadius: 11,
+    height: 20, paddingHorizontal: 8, borderRadius: 10, flexShrink: 0,
     backgroundColor: 'rgba(255,255,255,0.20)',
     alignItems: 'center', justifyContent: 'center',
   },
-  aiTagText: { fontSize: 9, fontWeight: '700', color: '#FFFFFF' },
+  aiTagText: { fontSize: 8.5, fontWeight: '700', color: '#FFFFFF' },
 
   /* 恢复默认：从标题栏挪进来，做成卡内右侧的浅白小胶囊，破坏性操作不进一级视觉位 */
   resetBtn: {
