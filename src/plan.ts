@@ -334,8 +334,35 @@ function parsePlan(v: unknown): PlanDay[] | null {
 }
 
 /** 新建一项的默认值：定时 1 分钟 × 3 组 / 定数 50 个 × 2 组 */
-export function makePlanItem(mode: 'timer' | 'count'): PlanItem {
-  return mode === 'timer'
+export function makePlanItem(mode: 'timer' | 'count'): PlanItem {  return mode === 'timer'
     ? { id: `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, ropeMode: 'timer', target: 60, sets: 3, restSec: 30 }
     : { id: `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, ropeMode: 'count', target: 50, sets: 2, restSec: 30 };
+}
+
+/** 两项配置是否等价（不比 id：id 只是定位用，改了不算用户动过内容） */
+function samePlanItem(a: PlanItem, b: PlanItem): boolean {
+  return a.ropeMode === b.ropeMode
+    && a.target === b.target
+    && a.sets === b.sets
+    && a.restSec === b.restSec;
+}
+
+/**
+ * 当前模板是不是「原封不动的默认版」。
+ *
+ * 规划页靠它决定两件事：
+ *   · 标签写「基础规划」还是「我的规划」
+ *   · 小字写客观数据（每周多少分钟/多少个）还是写鼓励
+ *
+ * 用逐项比对而不是「改过一次就打标记」：用户改完又改回去，
+ * 标签应该自己变回「基础规划」，而不是永远挂着「我的」。
+ */
+export function isDefaultPlan(days: PlanDay[]): boolean {
+  if (days.length !== DEFAULT_PLAN.length) return false;
+  return days.every((d, i) => {
+    const def = DEFAULT_PLAN[i];
+    if (d.rest !== def.rest) return false;
+    if (d.items.length !== def.items.length) return false;
+    return d.items.every((it, j) => samePlanItem(it, def.items[j]));
+  });
 }

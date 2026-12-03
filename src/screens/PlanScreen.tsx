@@ -17,11 +17,12 @@ import {
   Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { C } from '../theme';
 import {
   DEFAULT_PLAN, PLAN_SPANS, PLAN_START, TARGET_MAX, TARGET_MIN, TARGET_STEP,
-  estimateItemMinutes, estimateMinutes, makePlanItem, planDateWord, planRange, planStartKey, planStartWord,
-  planWeeklyStats, spellTarget,
+  estimateItemMinutes, estimateMinutes, isDefaultPlan, makePlanItem, planDateWord,
+  planRange, planStartKey, planStartWord, planWeeklyStats, spellTarget,
   type PlanDay, type PlanItem, type PlanSpan,
 } from '../plan';
 
@@ -31,22 +32,101 @@ type Props = {
   onChange: (days: PlanDay[]) => void;
   /** 排到日历。返回条数，页面用它做一句反馈 */
   onArrange: (span: PlanSpan) => { added: number; skipped: number };
+  /**
+   * 水平定制的入口。现在不传 —— 测评还没做，页面内给一句说明。
+   * 将来接了测评页，App 传一个跳转进来即可，这一页不用再动。
+   */
+  onCustomize?: () => void;
   onBack: () => void;
 };
 
 /** 编辑中的位置：第几天 + 第几项 */
 type Editing = { day: number; item: number } | null;
 
+/**
+ * 自定义之后，卡片下方那两行小字换成鼓励。
+ *
+ * 为什么不用「你改了计划，真棒」这种：那是在评价用户，用户改计划不是为了被夸。
+ * 这几句只陈述「这是你自己定的」，把主动权还给他 —— 自己排的计划，
+ * 完成率天然比照搬模板高，值得被说出来，但不能说成表扬小孩。
+ *
+ * 按训练天数取，同一份模板配同一句，不会每次进页面都换一句。
+ */
+const CUSTOM_SUBS: [string, string][] = [
+  ['这是你自己排的节奏', '按它走，比照抄模板更适合你'],
+  ['计划是你自己定的', '什么时候练、练多少，都听你的'],
+  ['已经有自己的安排了', '接下来就按这份走，随时还能再调'],
+  ['这份是你亲手调的', '不用再找标准答案，你的就是标准'],
+];
+
+/** AI 定制入口的渐变：和知识库两张主卡同一套深蓝，不引新色相 */
+const AI_FROM = '#153E82';
+const AI_MID = '#2A5FAE';
+const AI_TO = '#3F7BC8';
+
+/** 卡片铺满底的渐变，不参与点击 */
+function AiGradient() {
+  return (
+    <Svg style={StyleSheet.absoluteFill} preserveAspectRatio="none" pointerEvents="none">
+      <Defs>
+        <LinearGradient id="planAiGrad" x1="0" y1="0" x2="1" y2="0.9">
+          <Stop offset="0" stopColor={AI_FROM} />
+          <Stop offset="0.6" stopColor={AI_MID} />
+          <Stop offset="1" stopColor={AI_TO} />
+        </LinearGradient>
+      </Defs>
+      <Rect x="0" y="0" width="100%" height="100%" fill="url(#planAiGrad)" />
+    </Svg>
+  );
+}
+
 /** 组数 / 休息也走同一套步进器 */
 const SETS_MAX = 20;
 const REST_MAX = 300;
 const REST_STEP = 15;
 
-function PlanScreen({ plan, onChange, onArrange, onBack }: Props) {
+function PlanScreen({ plan, onChange, onArrange, onCustomize, onBack }: Props) {
   const [editing, setEditing] = useState<Editing>(null);
   const [span, setSpan] = useState<PlanSpan>('week');
 
   const week = useMemo(() => planWeeklyStats(plan), [plan]);
+  /** 一字未改的默认模板：决定标签叫「基础规划」还是「我的规划」 */
+  const isDefault = useMemo(() => isDefaultPlan(plan), [plan]);
+  /* 自定义后小字换成鼓励；按训练天数取句，同一份模板永远是同一句 */
+  const customSub = CUSTOM_SUBS[week.trainDays % CUSTOM_SUBS.length];
+  const sub1 = isDefault ? `每周约 ${week.minutes} 分钟 · ${week.jumps} 个` : customSub[0];
+  const sub2 = isDefault ? `每天 ${PLAN_START} 开始` : customSub[1];
+
+  const customize = useCallback(() => {
+    if (onCustomize) {
+      onCustomize();
+      return;
+    }
+    Alert.alert(
+      '按我的水平定制',
+      '正在调研怎么判断跳绳水平。开放之前，先用下面的基础规划 —— 任何一天都能自己改。',
+      [{ text: '知道了' }],
+    );
+  }, [onCustomize]);
+
+  /** 恢复默认：只在确认后执行，且不影响已经排进日历的日程 */
+  const resetToDefault = useCallback(() => {
+    Alert.alert(
+      '恢复默认规划？',
+      '会把 7 天全部还原成初始的 4 练 3 休，你改过的内容会被覆盖。已经排进日历的日程不受影响。',
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '恢复',
+          style: 'destructive',
+          onPress: () => onChange(DEFAULT_PLAN.map((d) => ({
+            ...d,
+            items: d.items.map((it) => ({ ...it })),
+          }))),
+        },
+      ],
+    );
+  }, [onChange]);
   const spanMeta = PLAN_SPANS.find((s) => s.key === span) ?? PLAN_SPANS[0];
   // 已过 19:30 就顺延到明天，和 App 里实际排程的起点用同一个判断
   const startWord = planStartWord();
@@ -111,30 +191,7 @@ function PlanScreen({ plan, onChange, onArrange, onBack }: Props) {
         >
           <Ionicons name="chevron-back" size={24} color={C.text} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>基础规划</Text>
-        <TouchableOpacity
-          style={styles.resetBtn}
-          activeOpacity={0.7}
-          onPress={() => {
-            Alert.alert(
-              '恢复默认规划？',
-              '会把 7 天全部还原成初始的 4 练 3 休，你改过的内容会被覆盖。已经排进日历的日程不受影响。',
-              [
-                { text: '取消', style: 'cancel' },
-                {
-                  text: '恢复',
-                  style: 'destructive',
-                  onPress: () => onChange(DEFAULT_PLAN.map((d) => ({ ...d, items: d.items.map((it) => ({ ...it })) }))),
-                },
-              ],
-            );
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="恢复默认规划"
-        >
-          <Ionicons name="refresh-outline" size={14} color={C.primary} />
-          <Text style={styles.resetText}>恢复默认</Text>
-        </TouchableOpacity>
+        <Text style={styles.headerTitle}>训练规划</Text>
       </View>
 
       {/* ============ 上半：7 天模板 ============ */}
@@ -143,11 +200,53 @@ function PlanScreen({ plan, onChange, onArrange, onBack }: Props) {
         contentContainerStyle={styles.listBody}
         showsVerticalScrollIndicator={false}
       >
+        {/* 按我的水平定制：将来接测评，现在先占住最显眼的位置 */}
+        <TouchableOpacity
+          style={styles.aiCard}
+          activeOpacity={0.9}
+          onPress={customize}
+          accessibilityRole="button"
+          accessibilityLabel="按我的水平定制训练规划，功能即将开放"
+        >
+          <AiGradient />
+          <View style={styles.aiIco}>
+            <Ionicons name="sparkles" size={15} color="#FFFFFF" />
+          </View>
+          <View style={styles.aiText}>
+            <Text style={styles.aiTitle}>按我的水平定制</Text>
+            <Text style={styles.aiSub}>测一测当前强度，自动配一周计划</Text>
+          </View>
+          <View style={styles.aiTag}>
+            <Text style={styles.aiTagText}>即将开放</Text>
+          </View>
+        </TouchableOpacity>
+
+        {/*
+          周统计：左边标签（整卡垂直居中）、中间主行 + 两行小字、右边恢复默认。
+          标签在「基础规划 / 我的规划」之间切换 —— 用户改过就不再叫基础，
+          因为那份东西已经不是我们给的了。
+        */}
         <View style={styles.weekCard}>
-          <Text style={styles.weekNum}>{week.trainDays} 练 {7 - week.trainDays} 休</Text>
-          <Text style={styles.weekNote}>
-            每周约 {week.minutes} 分钟 · {week.jumps} 个 · 每天 {PLAN_START} 开始
-          </Text>
+          <View style={styles.weekKind}>
+            <Text style={styles.weekKindText}>{isDefault ? '基础规划' : '我的规划'}</Text>
+          </View>
+
+          <View style={styles.weekMid}>
+            <Text style={styles.weekNum}>{week.trainDays} 练 {7 - week.trainDays} 休</Text>
+            <Text style={styles.weekNote} numberOfLines={1}>{sub1}</Text>
+            <Text style={styles.weekNote} numberOfLines={1}>{sub2}</Text>
+          </View>
+
+          <TouchableOpacity
+            style={styles.resetBtn}
+            activeOpacity={0.7}
+            onPress={resetToDefault}
+            accessibilityRole="button"
+            accessibilityLabel="恢复默认规划"
+          >
+            <Ionicons name="refresh-outline" size={12} color="#77839A" />
+            <Text style={styles.resetText}>恢复默认</Text>
+          </TouchableOpacity>
         </View>
 
         {plan.map((d, di) => (
@@ -390,22 +489,54 @@ const styles = StyleSheet.create({
   },
   back: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { fontSize: 26, fontWeight: '800', color: C.text, letterSpacing: -0.3 },
-  resetBtn: {
-    marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 3,
-    height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: C.cardSoft,
+  /* AI 定制入口：整页最跳的一块，深蓝渐变 + 阴影，和知识库主卡同一套色 */
+  aiCard: {
+    height: 62, borderRadius: 20, marginBottom: 24,
+    flexDirection: 'row', alignItems: 'center', gap: 11,
+    paddingHorizontal: 14, overflow: 'hidden',
+    boxShadow: '0 8px 20px rgba(21, 62, 130, 0.20)',
   },
-  resetText: { fontSize: 10.5, fontWeight: '700', color: C.primary },
+  aiIco: {
+    width: 32, height: 32, borderRadius: 11, flexShrink: 0,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  aiText: { flex: 1, minWidth: 0 },
+  aiTitle: { fontSize: 12.5, fontWeight: '800', color: '#FFFFFF', letterSpacing: 0.2 },
+  aiSub: { fontSize: 9.5, color: 'rgba(255,255,255,0.80)', marginTop: 3 },
+  aiTag: {
+    height: 21, paddingHorizontal: 9, borderRadius: 11,
+    backgroundColor: 'rgba(255,255,255,0.20)',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  aiTagText: { fontSize: 9, fontWeight: '700', color: '#FFFFFF' },
+
+  /* 恢复默认：从标题栏挪进来，做成卡内右侧的浅白小胶囊，破坏性操作不进一级视觉位 */
+  resetBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 3,
+    height: 22, paddingHorizontal: 8, borderRadius: 11,
+    backgroundColor: '#FFFFFF',
+  },
+  resetText: { fontSize: 9.5, fontWeight: '600', color: '#77839A' },
 
   /* 上半：可滚动模板区，占满剩余高度（约半屏以上），下半固定 */
   list: { flex: 1 },
   listBody: { paddingHorizontal: 18, paddingTop: 2, paddingBottom: 16 },
 
+  /* 三栏：左标签、中间两行信息、右侧恢复默认，三者都在垂直中线上 */
   weekCard: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
     borderRadius: 18, backgroundColor: '#F2F6FE',
-    paddingVertical: 12, paddingHorizontal: 15, marginBottom: 12,
+    paddingVertical: 12, paddingHorizontal: 14, marginBottom: 12,
   },
-  weekNum: { fontSize: 16, fontWeight: '800', color: '#173F80' },
-  weekNote: { fontSize: 10, color: C.sub, marginTop: 4, lineHeight: 14 },
+  weekKind: {
+    height: 20, paddingHorizontal: 8, borderRadius: 10, flexShrink: 0,
+    backgroundColor: '#E1EBFB', alignItems: 'center', justifyContent: 'center',
+  },
+  weekKindText: { fontSize: 9.5, fontWeight: '700', color: '#2F6FD0' },
+  weekMid: { flex: 1, minWidth: 0 },
+  weekNum: { fontSize: 16, fontWeight: '800', color: '#173F80', letterSpacing: -0.2 },
+  weekNote: { fontSize: 9.5, color: C.sub, marginTop: 2, lineHeight: 13 },
 
   dayCard: {
     borderRadius: 18, backgroundColor: '#FFFFFF',
