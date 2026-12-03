@@ -415,12 +415,17 @@ const styles = StyleSheet.create({
   },
   enter: {
     marginLeft: 'auto',
+    height: 26,
     backgroundColor: C.white, borderRadius: 999,
-    paddingHorizontal: 14, paddingVertical: 6,
+    paddingHorizontal: 14,
     justifyContent: 'center', alignItems: 'center',
   },
-  // 行高 14 而不是 12：10px 中文的自然行高约 14，压到 12 会把字底裁掉
-  enterText: { fontSize: 10, lineHeight: 14, fontWeight: '800', color: '#2F6FD0' },
+  // 行高 14 而不是 12：10px 中文的自然行高约 14，压到 12 会把字底裁掉。
+  // includeFontPadding 关掉：安卓默认会在行高外再塞上下留白，靠高度居中的文字会偏一两像素。
+  enterText: {
+    fontSize: 10, lineHeight: 14, fontWeight: '800', color: '#2F6FD0',
+    includeFontPadding: false, textAlignVertical: 'center',
+  },
 
   modes: { flexDirection: 'row', gap: 10, marginTop: 6 },
   mode: {
