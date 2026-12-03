@@ -44,7 +44,7 @@ import {
   loadWorkouts, saveWorkouts, type JumpMode, type Workout,
 } from './src/workout';
 import {
-  EMPTY_TOTALS, applyWorkout, backfillTotals, isEffectiveWorkout, loadTotals, rebuildTotals,
+  EMPTY_TOTALS, applyWorkout, isEffectiveWorkout, loadTotals, markDayActive, migrateTotals,
   saveTotals, type Totals,
 } from './src/totals';
 import ContentScreen from './src/screens/ContentScreen';
@@ -667,7 +667,24 @@ export default function App() {
     if (!cur || normalizeScheduleType(cur.type) === 'rest') return;
     // 只在"未完成 → 完成"这一下给触感，取消完成不震（避免噪音）
     const nextDone = !cur.completed;
-    if (nextDone) completeTick();
+    if (nextDone) {
+      completeTick();
+      /*
+       * 勾完成 = 那天运动过，登记进累计运动天数。
+       *
+       * 这是天数的第二个入口：只排了计划、手动勾掉完成、根本没进训练页，
+       * 那天照样该算 —— 之前天数只认成绩记录，这类日子全漏了。
+       * 取消完成不会把它撤掉：累计是"发生过就留着"。
+       * 未来日程就算被勾了也不算 —— 那天还没到，不可能运动过。
+       */
+      if (cur.date <= dateKeyOf(new Date())) {
+        setTotals((prev) => {
+          const next = markDayActive(prev, cur.date);
+          if (next !== prev) void saveTotals(next);
+          return next;
+        });
+      }
+    }
     /*
      * 走 setAllItemsDone 而不是只翻 completed：
      * 清单里的 doneSets 才是状态源，只改 completed 会出现
@@ -790,31 +807,40 @@ export default function App() {
     together: totals.bestTogether60?.count ?? 0,
   }), [totals.bestAlternate30, totals.bestTogether60]);
 
+  /** 训练记录是否已从盘上读完：累计数据要等它和日程都就位才能校准 */
+  const [workoutsReady, setWorkoutsReady] = useState(false);
+  /** 累计数据只初始化一次，之后靠 applyWorkout / markDayActive 增量维护 */
+  const totalsInited = useRef(false);
+
   useEffect(() => {
     void loadWorkouts().then((list) => {
       setWorkouts(list);
-      /*
-       * 累计数据是这一版才引入的：盘上没有就用现有记录重建一次，
-       * 否则老用户升级上来会看到累计从 0 开始，以为记录被清了。
-       */
-      void loadTotals().then((t) => {
-        if (t) {
-          /*
-           * 老版本存下的累计数据只有「总个数 + 两项最高」。
-           * 这里补一次累计时长 / 次数 / 运动天数，补完打上 v=2 就不再重算 ——
-           * 否则用户主动清零之后，下次启动又会被残留记录"算回来"。
-           */
-          const filled = backfillTotals(t, list);
-          setTotals(filled);
-          if (filled !== t) void saveTotals(filled);
-          return;
-        }
-        const rebuilt = rebuildTotals(list);
-        setTotals(rebuilt);
-        void saveTotals(rebuilt);
-      });
+      setWorkoutsReady(true);
     });
   }, []);
+
+  /**
+   * 累计数据初始化 + 一次性迁移。
+   *
+   * 为什么等两个数据源都就位：运动天数要同时看「成绩记录」和「已完成日程」，
+   * 少读一边就会把天数算少。日程就位的标志是 `ready`，记录是 `workoutsReady`。
+   *
+   * 迁移只在版本落后（或盘上还没有累计数据）时真正执行，
+   * 已经是最新版本直接跳过 —— 所以用户清零之后重启不会被记录"算回来"。
+   */
+  useEffect(() => {
+    if (!ready || !workoutsReady || totalsInited.current) return;
+    totalsInited.current = true;
+    let alive = true;
+    void loadTotals().then((t) => {
+      if (!alive) return;
+      const next = migrateTotals(t, workouts, schedules, dateKeyOf(new Date()));
+      if (t && next === t) return;
+      setTotals(next);
+      void saveTotals(next);
+    });
+    return () => { alive = false; };
+  }, [ready, workoutsReady, workouts, schedules]);
 
   /** 一次训练保存完：立刻跳成绩页，用户当场就能改名 */
   const finishWorkout = useCallback((w: Workout) => {

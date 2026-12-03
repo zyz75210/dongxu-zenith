@@ -22,11 +22,19 @@ import { dateKeyOf } from './utils/date';
  *   totalJumps     所有模式的个数相加（花样跳、自由跳也算跳了）
  *   totalSessions  只算「定时跳 + 定数跳」——这两个是有成绩的正式训练
  *   totalDuration  同上，只累加这两种模式的实际用时（秒），不用计划时长
- *   activeDays     有**有效训练记录**的天数，按自然日去重（休息日不算运动）
+ *   activeDays     按天去重，两条路任意一条成立就算一天（见下）
  *
- * 「有效」= 至少跳了 1 个（见 isEffectiveWorkout）：0 个的记录既不算次数，
- * 也不算运动天数 —— 点进去又退出来不代表那天运动过。
- * 注意这里不参考日程是否打勾：真练了但忘了打勾，那天照样算运动。
+ * ## 「运动了一天」的判定（唯一标准）
+ *
+ *   ① 那天有**已完成**的训练日程（休息日不算 —— 歇着不是运动）
+ *   ② 那天有**有效成绩记录**（至少跳了 1 个，见 isEffectiveWorkout）
+ *
+ * 两条任意一条成立就算，不要求同时满足：只勾了日程没进训练页算，
+ * 没排日程但直接练了也算。所以天数不能只从训练记录推 ——
+ * 用 `activeDayKeys` 存已计入的日期，两条路各自往里登记，天然去重。
+ *
+ * 「有效」= 至少跳了 1 个：0 个的记录既不算次数，也不登记运动天数 ——
+ * 点进去又退出来不代表那天运动过。
  *
  * 天数不能拿训练记录的日期数直接算 —— 记录只留最近 300 条，
  * 所以这里存一个 activeDays 计数 + lastActiveDay 去重键，同一天练两次只加一天。
@@ -43,11 +51,14 @@ const TOTALS_KEY = 'zenith.totals.v1';
 /**
  * 数据版本。
  *
- * 1（隐含，早期只有 totalJumps + 两项最高）→ 2（增加时长 / 次数 / 运动天数）。
- * 老数据没有 v 字段，读出来按 1 处理，再由 `backfillTotals` 按现有记录补一次。
- * 注意：清零后写入的是 v=2 的空对象，所以清零不会被回填逻辑"救活"。
+ * 1（隐含，早期只有 totalJumps + 两项最高）
+ * 2（增加时长 / 次数 / 运动天数）
+ * 3（运动天数改成按日期存键，支持「已完成日程 → 也算一天」）
+ *
+ * 老数据没有 v 字段，读出来按 1 处理，再由 `migrateTotals` 按现有数据重建一次。
+ * 注意：清零后写入的是当前版本的空对象，所以清零不会被重建逻辑"救活"。
  */
-export const TOTALS_VERSION = 2;
+export const TOTALS_VERSION = 3;
 
 /** 一条最高成绩：多少个、什么时候创的 */
 export type BestEntry = { count: number; at: number };
@@ -61,10 +72,16 @@ export type Totals = {
   totalDuration: number;
   /** 历史累计训练次数：只算定时跳 + 定数跳 */
   totalSessions: number;
-  /** 累计运动天数：有训练记录的自然日，去重 */
+  /** 累计运动天数 = activeDayKeys.length，单独存一份方便直接读 */
   activeDays: number;
-  /** 最近一次运动是哪天（YYYY-MM-DD），用来给 activeDays 去重；空串=还没有 */
-  lastActiveDay: string;
+  /**
+   * 已经计入的日期（YYYY-MM-DD），去重依据。
+   *
+   * 为什么存整份键而不是一个自增数字：天数有两个入口（日程完成、成绩记录），
+   * 而且用户可能补勾昨天的日程 —— 只看"今天有没有练过"会重复计一天。
+   * 一年也就 365 个短字符串，存全量最省心。
+   */
+  activeDayKeys: string[];
   /** 换脚跳 30 秒的最高个数 */
   bestAlternate30: BestEntry | null;
   /** 并脚跳 1 分钟的最高个数 */
@@ -77,7 +94,7 @@ export const EMPTY_TOTALS: Totals = {
   totalDuration: 0,
   totalSessions: 0,
   activeDays: 0,
-  lastActiveDay: '',
+  activeDayKeys: [],
   bestAlternate30: null,
   bestTogether60: null,
 };
@@ -107,6 +124,43 @@ export function isEffectiveWorkout(w: Workout): boolean {
 }
 
 /**
+ * 日程的最小形状：只要 type / date / completed。
+ *
+ * 不直接 import `Schedule`，是为了让 totals 这一层不反过来依赖 data.ts ——
+ * 它只关心"这一天有没有一次已完成的训练"，不需要知道清单、组数、提醒那些字段。
+ */
+export type DaySourceSchedule = { type: string; date: string; completed?: boolean };
+
+/**
+ * 这条日程算不算「那天训练完成」。
+ *
+ * 三个排除：休息日（歇着不是运动）、未完成、未来日期（被误勾也不算）。
+ */
+export function isTrainingDone(s: DaySourceSchedule, todayKey: string): boolean {
+  // 和 data.ts 的 normalizeScheduleType 同义：只有 'rest' 是休息，其余都算训练
+  if (s.type === 'rest') return false;
+  if (s.completed !== true) return false;
+  return s.date <= todayKey;
+}
+
+/**
+ * 把某一天登记进累计运动天数（已登记过就原样返回）。
+ *
+ * 两个入口共用它：存完一次有效成绩、以及把某条训练日程勾成完成。
+ * 靠日期键去重，所以同一天练两次、或者"练了又去把日程也勾上"都只算一天。
+ */
+export function markDayActive(t: Totals, day: string): Totals {
+  if (!day || t.activeDayKeys.includes(day)) return t;
+  const keys = [...t.activeDayKeys, day].sort();
+  /*
+   * 天数按 +1 累加，而不是写成 keys.length：
+   * 用户可能在成绩页手改过这个数字（比如把脏数据改小），
+   * 用 keys.length 会把他的修正立刻抹平。keys 只负责「这天是不是已经算过」。
+   */
+  return { ...t, activeDayKeys: keys, activeDays: t.activeDays + 1 };
+}
+
+/**
  * 这次训练算不算「标准档位」，算的话属于哪一个。
  *
  * 口径和 `computeStats` 里的最高成绩评选保持一致：
@@ -126,7 +180,7 @@ function bestSlotOf(w: Workout): 'alt' | 'tog' | null {
 export function applyWorkout(t: Totals, w: Workout): Totals {
   const day = dateKeyOf(new Date(w.at));
   const effective = isEffectiveWorkout(w);
-  // 有成绩、并且真的跳了，才进次数 / 时长 / 运动天数
+  // 有成绩、并且真的跳了，才进次数 / 时长
   const counts = effective && isCountedMode(w.mode);
 
   const next: Totals = {
@@ -136,9 +190,6 @@ export function applyWorkout(t: Totals, w: Workout): Totals {
     // 实际用时，不是计划时长；duration 老记录偶尔会是 0，按 0 加
     totalDuration: t.totalDuration + (counts ? Math.max(0, Math.round(w.duration || 0)) : 0),
     totalSessions: t.totalSessions + (counts ? 1 : 0),
-    // 同一天第二次训练不再加一天：靠 lastActiveDay 去重
-    activeDays: t.activeDays + (effective && day && day !== t.lastActiveDay ? 1 : 0),
-    lastActiveDay: effective && day > t.lastActiveDay ? day : t.lastActiveDay,
     bestAlternate30: t.bestAlternate30,
     bestTogether60: t.bestTogether60,
   };
@@ -154,7 +205,8 @@ export function applyWorkout(t: Totals, w: Workout): Totals {
     }
   }
 
-  return next;
+  // 有成绩记录 → 登记这一天（已经登记过就原样，不会重复加）
+  return effective ? markDayActive(next, day) : next;
 }
 
 /**
@@ -170,46 +222,77 @@ export function rebuildTotals(list: Workout[]): Totals {
 }
 
 /**
- * 给旧版本存下的累计数据补上新字段。
+ * 一次性迁移：把旧版本的累计数据对齐到当前口径。
  *
- * 场景：用户手机上已经有一份 v1 的 totals（只有总个数 + 两项最高），
- * 升级后不补的话，累计时长 / 次数 / 天数会一律显示 0。
+ * 只在「版本 < 3」或「盘上还没有累计数据」时真正干活，
+ * 已经是最新版本就原样返回 —— 所以用户清零之后不会被重算回来。
  *
- * 只能拿现存记录补 —— 而记录最多 300 条，练得多的人会补少，
- * 所以这是「有总比没有强」的一次性兜底，不是精确恢复。
- * 补完打上 v=2，之后再也不会重算，累加交给 applyWorkout。
+ * 为什么必须重建而不能增量补：旧版本（v2）把「0 个的记录」也算进了天数和次数，
+ * 那些脏数据已经写进数字里，只能按现有数据重算一次才能校准。
+ *
+ * 重建的三项：
+ *   · 天数 = 有效成绩记录的日期 ∪ 已完成训练日程的日期
+ *   · 次数 / 时长 = 有效且属于定时跳、定数跳的记录（和 applyWorkout 同口径）
+ * 总个数与两项最高成绩保持原样（那是荣誉累计，不能按现存记录倒推）。
+ *
+ * @param t       盘上读到的累计数据；null = 从没存过
+ * @param records 现存训练记录（最多 300 条，更早的只能认了）
+ * @param schedules 全部日程
+ * @param todayKey 今天（YYYY-MM-DD），用来排除被误勾的未来日程
  */
-export function backfillTotals(t: Totals, records: Workout[]): Totals {
-  if (t.v >= TOTALS_VERSION) return t;
+export function migrateTotals(
+  t: Totals | null,
+  records: Workout[],
+  schedules: DaySourceSchedule[],
+  todayKey: string,
+): Totals {
+  // 已经是最新版本：不动（清零后的空对象也走这条路，不会被"救活"）
+  if (t && t.v >= TOTALS_VERSION) return t;
 
-  const asc = [...records].sort((a, b) => a.at - b.at);
+  const base = t ?? rebuildTotals(records);
+
+  const days = new Set<string>();
   let duration = 0;
   let sessions = 0;
-  let lastDay = '';
-  const days = new Set<string>();
 
-  for (const w of asc) {
-    // 0 个的废记录不参与天数 / 次数 / 时长，和 applyWorkout 同一口径
+  /** 那天有记录（不论有没有成绩） / 那天有有效成绩 —— 只用来识别旧 bug 留下的空训练 */
+  const daysWithRecords = new Set<string>();
+  const daysWithEffective = new Set<string>();
+
+  for (const w of records) {
+    const day = dateKeyOf(new Date(w.at));
+    if (!day) continue;
+    daysWithRecords.add(day);
     if (!isEffectiveWorkout(w)) continue;
 
+    daysWithEffective.add(day);
+    days.add(day);
     if (isCountedMode(w.mode)) {
       duration += Math.max(0, Math.round(w.duration || 0));
       sessions += 1;
     }
-    const dk = dateKeyOf(new Date(w.at));
-    if (dk) {
-      days.add(dk);
-      if (dk > lastDay) lastDay = dk;
-    }
   }
 
+  for (const s of schedules) {
+    if (!isTrainingDone(s, todayKey)) continue;
+    /*
+     * 那天有记录、但一条有效成绩都没有 —— 这是旧版本的坑：
+     * 0 个的训练也把清单 +1 组，于是日程被自动勾成完成。
+     * 用户实际什么都没跳，这种"完成"不能算运动一天。
+     * 手动勾完成的日子通常一条记录都没有，不受这条影响。
+     */
+    if (daysWithRecords.has(s.date) && !daysWithEffective.has(s.date)) continue;
+    days.add(s.date);
+  }
+
+  const keys = [...days].sort();
   return {
-    ...t,
+    ...base,
     v: TOTALS_VERSION,
     totalDuration: duration,
     totalSessions: sessions,
-    activeDays: days.size,
-    lastActiveDay: lastDay,
+    activeDayKeys: keys,
+    activeDays: keys.length,
   };
 }
 
@@ -236,14 +319,25 @@ export async function loadTotals(): Promise<Totals | null> {
     const p = JSON.parse(raw) as Record<string, unknown>;
     if (!p || typeof p !== 'object') return null;
     const version = Number(p.v);
+
+    // 日期键只认 YYYY-MM-DD，顺手去重排序：脏数据不该让天数变多
+    const keys = Array.isArray(p.activeDayKeys)
+      ? [...new Set(
+        p.activeDayKeys.filter(
+          (x): x is string => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x),
+        ),
+      )].sort()
+      : [];
+
     return {
-      // 没有 v 字段 = 老版本存下的；>2 的当 2 处理，不让未来数据掉回旧逻辑
+      // 没有 v 字段 = 老版本存下的；>3 的当 3 处理，不让未来数据掉回旧逻辑
       v: Number.isFinite(version) && version >= TOTALS_VERSION ? TOTALS_VERSION : 0,
       totalJumps: parseCount(p.totalJumps),
       totalDuration: parseCount(p.totalDuration),
       totalSessions: parseCount(p.totalSessions),
+      // 天数以存下来的数字为准（可能被用户手改过）；keys 只做去重
       activeDays: parseCount(p.activeDays),
-      lastActiveDay: typeof p.lastActiveDay === 'string' ? p.lastActiveDay : '',
+      activeDayKeys: keys,
       bestAlternate30: parseEntry(p.bestAlternate30),
       bestTogether60: parseEntry(p.bestTogether60),
     };
