@@ -1,5 +1,5 @@
-import type { Workout } from './workout';
 import { formatTotalDuration, groupDigits, type Totals } from './totals';
+import type { DailyMap } from './daily';
 import { dateKeyOf } from './utils/date';
 import { trainingStreak } from './utils/streak';
 import { normalizeScheduleType, resolveItems, type Schedule } from './data';
@@ -7,7 +7,7 @@ import { normalizeScheduleType, resolveItems, type Schedule } from './data';
 /**
  * 积累页置顶卡要显示的数字。
  *
- * 全部来自两个真实来源：累计数据（totals）和训练记录（workouts）。
+ * 全部来自两个真实来源：累计数据（totals）和按天汇总（daily）。
  * 没有数据源的一律不造：卡上只出现能追到记录的四项 + 一张近 14 天的柱状图。
  *
  * 为什么不在这里算"今日运动"：置顶卡按说明书是**累计总览**（累计跳绳次数打头），
@@ -49,7 +49,7 @@ function barHeights(vals: number[]): number[] {
   });
 }
 
-export function pinSummary(workouts: Workout[], totals: Totals, now = Date.now()): PinSummary {
+export function pinSummary(daily: DailyMap, totals: Totals, now = Date.now()): PinSummary {
   // 从 13 天前到今天，共 14 天
   const base = new Date(now);
   const keys: string[] = [];
@@ -57,16 +57,8 @@ export function pinSummary(workouts: Workout[], totals: Totals, now = Date.now()
     keys.push(dateKeyOf(new Date(base.getFullYear(), base.getMonth(), base.getDate() - i)));
   }
 
-  // 按天累加个数（所有模式都算：这是"跳了多少个"，不是"训练了几次"）
-  const perDay = new Map<string, number>();
-  for (const w of workouts) {
-    const n = Math.max(0, Math.round(w.count || 0));
-    if (n <= 0) continue;
-    const k = dateKeyOf(new Date(w.at));
-    perDay.set(k, (perDay.get(k) ?? 0) + n);
-  }
-
-  const vals = keys.map((k) => perDay.get(k) ?? 0);
+  // 读的是按天汇总，不是明细分录：明细超过 300 条会被裁，柱子不能跟着变短
+  const vals = keys.map((k) => Math.max(0, Math.round(daily[k]?.jumps ?? 0)));
 
   return {
     totalJumps: groupDigits(totals.totalJumps),
@@ -106,7 +98,7 @@ export type WeekSummary = {
  * 两页各写一份的话，同一个用户会在首页和积累页看到两个不同的连击数。
  */
 export function weekSummary(
-  workouts: Workout[],
+  daily: DailyMap,
   schedules: Schedule[],
   trainedDays: Set<string>,
   now = Date.now(),
@@ -124,22 +116,17 @@ export function weekSummary(
     keys.push(dateKeyOf(new Date(base.getFullYear(), base.getMonth(), base.getDate() - i)));
   }
 
-  const perDay = new Map<string, number>();
+  // 本周个数 = 周一到今天，从按天汇总里取；keys 正好覆盖最近 7 天，都在区间里
   let week = 0;
-  for (const w of workouts) {
-    const n = Math.max(0, Math.round(w.count || 0));
-    if (n <= 0) continue;
-    const k = dateKeyOf(new Date(w.at));
-    perDay.set(k, (perDay.get(k) ?? 0) + n);
-    // 本周区间：不设上界会漏掉未来日期的异常记录；这里只认到今天
+  const vals = keys.map((k) => {
+    const n = Math.max(0, Math.round(daily[k]?.jumps ?? 0));
     if (k >= weekStart && k <= todayKey) week += n;
-  }
-
-  const vals = keys.map((k) => perDay.get(k) ?? 0);
+    return n;
+  });
 
   return {
     weekJumps: groupDigits(week),
-    todayJumps: perDay.get(todayKey) ?? 0,
+    todayJumps: Math.max(0, Math.round(daily[todayKey]?.jumps ?? 0)),
     streak: trainingStreak(schedules, trainedDays, todayKey),
     bars: barHeights(vals),
   };

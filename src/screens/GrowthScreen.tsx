@@ -7,9 +7,9 @@ import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg'
 import HeaderCircle from '../components/HeaderCircle';
 import { C } from '../theme';
 import { pinSummary, weekExecution, weekSummary } from '../growth';
+import type { DailyMap } from '../daily';
 import type { Totals } from '../totals';
 import type { Schedule } from '../data';
-import type { Workout } from '../workout';
 import { isLit, type StageStat } from '../content/gradeProgress';
 import { speedLevel } from '../content/speedGrades';
 import { longestTrainingStreak, restDatesOf, trainingDatesOf } from '../utils/streak';
@@ -30,8 +30,8 @@ import { dateKeyOf } from '../utils/date';
 type Props = {
   /** 累计数据：置顶卡的四项全部来自它 */
   totals: Totals;
-  /** 训练记录：置顶卡的 14 根柱、跳绳卡的本周与 7 根柱都靠它 */
-  workouts: Workout[];
+  /** 按天汇总：置顶卡的 14 根柱、跳绳卡的本周与 7 根柱都靠它（明细被裁也不影响） */
+  daily: DailyMap;
   /** 日程：连击天数要用它（清单里做了一组也算那天练过） */
   schedules: Schedule[];
   /** 有有效训练记录的日期：和首页数据条同一份，保证连击两边一致 */
@@ -192,21 +192,21 @@ const WIDGETS: Widget[] = [
   },
 ];
 
-function GrowthScreen({ totals, workouts, schedules, trainedDays, stats, onSoon, onPlan }: Props) {
+function GrowthScreen({ totals, daily, schedules, trainedDays, stats, onSoon, onPlan }: Props) {
   /*
    * 置顶卡的数字全部现算：累计数据来自 totals（删记录不缩水的那一份），
-   * 14 根柱来自训练记录（近 14 天每日个数）。
+   * 14 根柱来自按天汇总（近 14 天每日个数，明细超过 300 条被裁也不受影响）。
    * useMemo 依赖这两份数据，练完一次回来数字和柱子会一起更新。
    */
-  const pin = useMemo(() => pinSummary(workouts, totals), [workouts, totals]);
+  const pin = useMemo(() => pinSummary(daily, totals), [daily, totals]);
 
   /*
    * 跳绳积累卡：本周个数 / 今日 / 连击 / 近 7 天。
    * 全部来自实训记录，连击走 trainingStreak，和首页数据条同一份实现。
    */
   const week = useMemo(
-    () => weekSummary(workouts, schedules, trainedDays),
-    [workouts, schedules, trainedDays],
+    () => weekSummary(daily, schedules, trainedDays),
+    [daily, schedules, trainedDays],
   );
 
   /*

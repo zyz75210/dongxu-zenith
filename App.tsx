@@ -49,6 +49,9 @@ import {
   EMPTY_TOTALS, applyWorkout, isEffectiveWorkout, loadTotals, markDayActive, migrateTotals,
   saveTotals, unmarkDayActive, type Totals,
 } from './src/totals';
+import {
+  addWorkoutToDaily, dailyFromWorkouts, dailyKeys, loadDaily, saveDaily, type DailyMap,
+} from './src/daily';
 import ContentScreen from './src/screens/ContentScreen';
 import GrowthScreen from './src/screens/GrowthScreen';
 import GradeMapScreen from './src/screens/GradeMapScreen';
@@ -715,6 +718,15 @@ export default function App() {
    * 直接引用会踩 TDZ，所以用 ref 兜一层；赋值在 workouts 声明之后同步执行。
    */
   const workoutsRef = useRef<Workout[]>([]);
+  /**
+   * 按天汇总（`zenith.daily.v1`，见 src/daily.ts）。
+   *
+   * 连击、训练天数、报告页「训练 N 天」、积累页柱状图都读它，不再从明细现算 ——
+   * 明细只留 300 条，超了会裁掉最早的那几天，统计不能跟着一起塌。
+   */
+  const [daily, setDaily] = useState<DailyMap>({});
+  const dailyRef = useRef<DailyMap>({});
+  dailyRef.current = daily;
 
   // 完成 / 取消完成：只翻转这一条，其他不动
   const toggleComplete = useCallback((id: string) => {
@@ -756,9 +768,7 @@ export default function App() {
           && normalizeScheduleType(s.type) !== 'rest'
           && s.completed === true,
       );
-      const hasWork = workoutsRef.current.some(
-        (w) => isEffectiveWorkout(w) && dateKeyOf(new Date(w.at)) === day,
-      );
+      const hasWork = (dailyRef.current[day]?.jumps ?? 0) > 0;
       if (!stillDone && !hasWork) {
         setTotals((prev) => {
           const next = unmarkDayActive(prev, day);
@@ -777,9 +787,8 @@ export default function App() {
      * 一天只提示一次（见 noWorkHinted）：习惯只打卡的人不该被反复念。
      */
     if (nextDone && cur.date <= todayKey) {
-      const trainedThatDay = workoutsRef.current.some(
-        (w) => isEffectiveWorkout(w) && dateKeyOf(new Date(w.at)) === cur.date,
-      );
+      // 按天汇总判「那天到底练没练」：明细只留 300 条，但汇总不会被裁
+      const trainedThatDay = (dailyRef.current[cur.date]?.jumps ?? 0) > 0;
       if (!trainedThatDay && !noWorkHinted.current.has(cur.date)) {
         noWorkHinted.current.add(cur.date);
         showToast('完成啦，赞一个 · 没跳就不进成绩单');
@@ -919,9 +928,8 @@ export default function App() {
       let next = prev;
       for (const day of uniq) {
         const stillDone = list.some((s) => s.date === day && isFinished(s, day));
-        const hasWork = workoutsRef.current.some(
-          (w) => isEffectiveWorkout(w) && dateKeyOf(new Date(w.at)) === day,
-        );
+        // 用按天汇总判：明细超过 300 条会把老日子裁掉，但那天确实练过
+        const hasWork = (dailyRef.current[day]?.jumps ?? 0) > 0;
         // 两个依据都没了才收回；只要还剩一个，这天就该留着
         next = stillDone || hasWork
           ? markDayActive(next, day)
@@ -945,15 +953,7 @@ export default function App() {
    * 不要求把日程清单上的每一项都勾完 —— 两项做了 1 项也是练了。
    * 打卡完成率是另一件事，放在积累页单独算，不拿它来熄灭这一天。
    */
-  const trainedDays = useMemo(() => {
-    const days = new Set<string>();
-    for (const w of workouts) {
-      if (!isEffectiveWorkout(w)) continue;
-      const k = dateKeyOf(new Date(w.at));
-      if (k) days.add(k);
-    }
-    return days;
-  }, [workouts]);
+  const trainedDays = useMemo(() => dailyKeys(daily), [daily]);
 
   /**
    * 历史最长连击：成绩页顶部那个数用它，和积累页火花卡同一个函数。
@@ -1015,6 +1015,30 @@ export default function App() {
   const [workoutsReady, setWorkoutsReady] = useState(false);
   /** 累计数据只初始化一次，之后靠 applyWorkout / markDayActive 增量维护 */
   const totalsInited = useRef(false);
+  /** 按天汇总只初始化一次 */
+  const dailyInited = useRef(false);
+
+  /**
+   * 按天汇总初始化。
+   *
+   * 等 workoutsReady：盘上还没有 daily 的老用户要用存量明细重建，
+   * 记录没读完就重建会得到一份空白汇总，连击和柱子会瞬间清零。
+   * 已经有汇总就原样接上 —— 不重算，避免把「删过记录」的日子又算回来。
+   */
+  useEffect(() => {
+    if (!workoutsReady || dailyInited.current) return;
+    dailyInited.current = true;
+    void (async () => {
+      const stored = await loadDaily();
+      if (stored) {
+        setDaily(stored);
+        return;
+      }
+      const built = dailyFromWorkouts(workoutsRef.current);
+      setDaily(built);
+      void saveDaily(built);
+    })();
+  }, [workoutsReady]);
 
   useEffect(() => {
     void loadWorkouts().then((list) => {
@@ -1058,6 +1082,13 @@ export default function App() {
     setTotals((prev) => {
       const next = applyWorkout(prev, w);
       void saveTotals(next);
+      return next;
+    });
+
+    // 按天汇总同步累加：连击 / 训练天数 / 柱状图都从这一层读
+    setDaily((prev) => {
+      const next = addWorkoutToDaily(prev, w);
+      void saveDaily(next);
       return next;
     });
 
@@ -1500,7 +1531,7 @@ export default function App() {
               // 积累页：置顶运动卡 + 等高组件网格。这一版入口全部未接，只给提示
               <GrowthScreen
                 totals={totals}
-                workouts={workouts}
+                daily={daily}
                 schedules={schedules}
                 trainedDays={trainedDays}
                 stats={gradeStat}
