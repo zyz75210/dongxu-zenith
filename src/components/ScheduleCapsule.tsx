@@ -27,6 +27,14 @@ type Props = {
   onToggle: () => void;
   /** 可选：点「查看清单」入口（仅主页当天列表传，历史页不传就不显示） */
   onGoTrain?: (item: Schedule) => void;
+  /**
+   * 那天有没有有效训练记录（至少跳 1 个）。
+   *
+   * 有的话，历史日期不判「超时红叉」，判「完成了一部分」——
+   * 清单没勾完但人是真练过的，同一天上面数据条说「完成了一部分」、
+   * 下面这条却打红叉，是最刺眼的一种自相矛盾。
+   */
+  trained?: boolean;
 };
 
 /**
@@ -34,7 +42,7 @@ type Props = {
  * 这样两处的圆角、内边距、字号、状态胶囊完全一致（改一处两边同步）。
  * 「查看清单」入口只在传了 onGoTrain 时显示（主页），历史页不显示。
  */
-function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain }: Props) {
+function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain, trained }: Props) {
   // 日程类型只有两类：训练 / 休息。旧数据里的 rope/fitness/run 在这里归一化成 train
   const kind = normalizeScheduleType(item.type);
   // 休息日是「计划内的不做事」：不需要勾完成，胶囊只作状态标识，不给点击暗示
@@ -82,15 +90,25 @@ function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain }: Props
   })();
   const timePassed = isToday && nowMinutes >= timeToMinutes(item.end);
 
+  /*
+   * 「做了一部分」：清单里至少勾满一项，或者那天有有效训练记录。
+   *
+   * 这条必须排在 overdue / expired 前面：已经动过的那天不该再被标成「超时」，
+   * 那等于把用户做过的事一笔抹掉。
+   */
+  const partial = !isRest && !item.completed && (progress.done > 0 || !!trained);
+
   const state: PillState = isRest
     ? 'rest'
     : item.completed
       ? 'done'
-      : item.date < todayKey
-        ? 'overdue'
-        : timePassed
-          ? 'expired'
-          : 'default';
+      : partial
+        ? 'partial'
+        : item.date < todayKey
+          ? 'overdue'
+          : timePassed
+            ? 'expired'
+            : 'default';
 
   /*
    * 右侧入口统一是「查看清单」——不管今天 / 历史 / 未来、单项还是多项。

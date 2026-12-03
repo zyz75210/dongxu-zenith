@@ -7,13 +7,14 @@ import { C } from '../theme';
  * 主页日程右侧的状态胶囊：
  * - default 未完成：浅灰胶囊 + 空心圆 + 灰色类型名（空心圆暗示「点一下能勾上」）
  * - done    已完成：浅蓝胶囊 + 勾 + 类型名
+ * - partial 完成了一部分：浅黄胶囊 + 勾 + 类型名（清单没勾完但那天确实动过）
  * - overdue 已超时（历史）：浅红胶囊 + 叉 + 类型名
  * - expired 今天已过时：马卡龙黄胶囊 + 时钟 + 类型名
  *   和 overdue 分开：历史没练是「已经过去了」，今天没练只是「时间点过了」，
  *   还来得及补，用红叉去说它太凶了。
  * - rest    休息日：浅灰蓝胶囊 + 无图标（休息不需要勾选，给空心圆反而在骗人去点）
  */
-export type PillState = 'default' | 'done' | 'overdue' | 'expired' | 'rest';
+export type PillState = 'default' | 'done' | 'partial' | 'overdue' | 'expired' | 'rest';
 
 const CHECK_PATH = 'M2.8 6.2 L5.1 8.6 L9.4 3.2';
 const CROSS_PATH = 'M3.4 3.4 L8.6 8.6 M8.6 3.4 L3.4 8.6';
@@ -28,6 +29,12 @@ type PillIcon = 'check' | 'cross' | 'circle' | 'clock' | null;
 const LOOKS: Record<PillState, { bg: string; fg: string; icon: PillIcon }> = {
   default: { bg: C.soft, fg: C.gray, icon: 'circle' },
   done: { bg: '#E9F0FE', fg: C.primary, icon: 'check' },
+  /*
+   * 做了一部分（清单没全勾完，或者没勾但那天真练过）。
+   * 用「勾」的形状但给黄色：和已完成区分得开，又不会像红叉那样否定这天。
+   * 首页互动栏对同一天说的也是「完成了一部分」，两处必须同色系。
+   */
+  partial: { bg: '#FFF7E1', fg: C.halfUp, icon: 'check' },
   overdue: { bg: '#FCEBEA', fg: C.danger, icon: 'cross' },
   // 马卡龙黄：低饱和、偏奶油，和上面的浅蓝/浅红是同一档轻盈度，不抢眼但能认出来
   expired: { bg: '#FFF4CE', fg: '#C79A2B', icon: 'clock' },

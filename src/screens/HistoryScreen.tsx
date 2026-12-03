@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { C, WEEK_DAYS } from '../theme';
-import { Schedule, normalizeScheduleType } from '../data';
+import { Schedule, itemProgress, normalizeScheduleType, resolveItems } from '../data';
 import { dateKeyOf, isFinished, parseDateKey, timeToMinutes, weekdayIndex } from '../utils/date';
 import ScheduleCapsule from '../components/ScheduleCapsule';
 import Collapse from '../components/Collapse';
@@ -18,6 +18,11 @@ type Props = {
    * 删日程不会让它变小 —— 只是"我运动过多少天"这件事的保险层。
    */
   activeDays: number;
+  /**
+   * 真的练过的日期（至少跳 1 个）。
+   * 和首页互动栏同一份数据：清单没勾完但真练了的那天，这里也要说「完成了一部分」。
+   */
+  trainedDays: Set<string>;
   onBack: () => void;
   onOpenDetail: (item: Schedule) => void;
   onToggleComplete: (id: string) => void;
@@ -90,7 +95,7 @@ function Checkbox({
 }
 
 function HistoryScreen({
-  schedules, visible, activeDays, onBack, onOpenDetail, onToggleComplete, onDeleteMany,
+  schedules, visible, activeDays, trainedDays, onBack, onOpenDetail, onToggleComplete, onDeleteMany,
 }: Props) {
   const todayKey = useMemo(() => dateKeyOf(new Date()), []);
 
@@ -377,17 +382,25 @@ function HistoryScreen({
                     const dOpen = openDays.has(dg.key);
                     const dayOn = monthOn || selDays.has(dg.key);
                     /*
-                     * 这一天做完了几条。历史页的用途是「回看做到没做到」，
-                     * 不是「那天排了什么」——所以摘要里给完成数，比给开始时间有用。
+                     * 这一天的进度按「清单项」算，不按日程条数。
+                     * 一条日程里两项、只做完一项时 completed 仍是 false，
+                     * 按条数会说「完成 0」，和首页那句「完成了一部分」直接打架。
                      */
                     const doneCount = dg.items.filter((it) => isFinished(it, todayKey)).length;
                     const allDone = doneCount === dg.items.length;
+                    const itemStat = itemProgress(dg.items.flatMap((s) => resolveItems(s)));
                     // 全天都是休息日：说「休息日」比说「全部完成」对得上那天真实的样子
                     const allRest = dg.items.every(
                       (it) => normalizeScheduleType(it.type) === 'rest',
                     );
                     const daySummary = `${dg.items.length} 个日程 · ${
-                      allRest ? '休息日' : allDone ? '全部完成' : `完成 ${doneCount}`
+                      allRest
+                        ? '休息日'
+                        : allDone || (itemStat.total > 0 && itemStat.done === itemStat.total)
+                          ? '全部完成'
+                          : itemStat.done > 0 || trainedDays.has(dg.key)
+                            ? '完成了一部分'
+                            : `勾上 0/${itemStat.total}`
                     }`;
                     return (
                       <View key={dg.key} style={styles.dayBlock}>
@@ -419,7 +432,11 @@ function HistoryScreen({
                                     {
                                       backgroundColor: normalizeScheduleType(it.type) === 'rest'
                                         ? C.typeDot.rest
-                                        : (isFinished(it, todayKey) ? C.typeDot.train : '#D9DEE7'),
+                                        : (
+                                          isFinished(it, todayKey)
+                                          || itemProgress(resolveItems(it)).done > 0
+                                          || trainedDays.has(dg.key)
+                                        ) ? C.typeDot.train : '#D9DEE7',
                                     },
                                   ]}
                                 />
@@ -453,6 +470,7 @@ function HistoryScreen({
                                 key={it.id}
                                 item={it}
                                 todayKey={todayKey}
+                                trained={trainedDays.has(it.date)}
                                 onPress={() => onOpenDetail(it)}
                                 onToggle={() => onToggleComplete(it.id)}
                               />

@@ -24,6 +24,12 @@ type Props = {
   onStartItem?: (item: Schedule, target: TrainingItem) => void;
   /** 长按已完成项：撤销一组（减到 0 回到未开始） */
   onUndoSet?: (item: Schedule, itemId: string) => void;
+  /**
+   * 那天有没有有效训练记录。
+   * 有的话，历史日期上部分完成不再显示红色「超时」，按「还能补齐」处理 ——
+   * 不然会出现「副文案说已练 1/2 项、按钮却是红色感叹号」的自相矛盾。
+   */
+  trained?: boolean;
 };
 
 /** 类型名：日程只有两类，具体练什么看下面的清单 */
@@ -49,7 +55,7 @@ const repeatName: Record<string, string> = {
  */
 function DetailScreen({
   item, onBack, onEdit, onDelete, onDeleteSeries, onToggleComplete,
-  onStartItem, onUndoSet,
+  onStartItem, onUndoSet, trained,
 }: Props) {
   /** 详情折叠：默认收起，让清单占满首屏 */
   const [openDetail, setOpenDetail] = useState(false);
@@ -106,11 +112,15 @@ function DetailScreen({
    */
   const isFuture = item.date > todayKey;
   // 休息日不需要勾选，日期到了就算完成 —— 统一走 isFinished
+  // 「做了一部分」不按超时处理：已经动过就不该给红色感叹号，那会把做过的事抹掉
+  const partial = !isRest && !item.completed && (progress.done > 0 || !!trained);
   const state: CompletionState = isFinished(item, todayKey)
     ? 'done'
-    : item.date < todayKey
-      ? 'overdue'
-      : 'pending';
+    : partial
+      ? 'pending'
+      : item.date < todayKey
+        ? 'overdue'
+        : 'pending';
 
   const doneText = isRest
     ? (state === 'done' ? '休息日 · 已记入打卡' : '休息日 · 到了那天自动记入')

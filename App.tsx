@@ -844,17 +844,24 @@ export default function App() {
   }), [totals.bestAlternate30, totals.bestTogether60]);
 
   /**
-   * 今天有没有有效训练记录（至少跳了 1 个）。
+   * 所有「真的练过」的日期（至少跳 1 个，0 个的空记录不算）。
    *
-   * 首页火焰用它：只要今天运动了就点亮，不要求把清单上的每一项都勾完 ——
-   * 练了 3 项里的 1 项也是练了。0 个的记录不算（和累计口径同一道门槛）。
+   * 首页火焰与历史日期共用这一份：只要那天运动了就算点亮，
+   * 不要求把日程清单上的每一项都勾完 —— 两项做了 1 项也是练了。
+   * 打卡完成率是另一件事，放在积累页单独算，不拿它来熄灭这一天。
    */
-  const trainedToday = useMemo(() => {
-    const key = dateKeyOf(new Date());
-    return workouts.some(
-      (w) => isEffectiveWorkout(w) && dateKeyOf(new Date(w.at)) === key,
-    );
+  const trainedDays = useMemo(() => {
+    const days = new Set<string>();
+    for (const w of workouts) {
+      if (!isEffectiveWorkout(w)) continue;
+      const k = dateKeyOf(new Date(w.at));
+      if (k) days.add(k);
+    }
+    return days;
   }, [workouts]);
+
+  /** 今天有没有有效训练记录 */
+  const trainedToday = trainedDays.has(dateKeyOf(new Date()));
 
   /** 训练记录是否已从盘上读完：累计数据要等它和日程都就位才能校准 */
   const [workoutsReady, setWorkoutsReady] = useState(false);
@@ -1226,7 +1233,7 @@ export default function App() {
         <TabPane active={tab === 'calendar'}>
           <CalendarScreen
             schedules={schedules}
-            trainedToday={trainedToday}
+            trainedDays={trainedDays}
             initialDate={jumpDate}
             onOpenProfile={openProfile}
             onOpenAdd={openAdd}
@@ -1439,6 +1446,7 @@ export default function App() {
             <HistoryScreen
               schedules={schedules}
               visible={page === 'history'}
+              trainedDays={trainedDays}
               onBack={goBack}
               onOpenDetail={openHistoryDetail}
               onToggleComplete={toggleComplete}
@@ -1455,6 +1463,7 @@ export default function App() {
           >
             <DetailScreen
               item={detailItem ?? WARM_ITEM}
+              trained={detailItem ? trainedDays.has(detailItem.date) : false}
               onBack={backFromDetail}
               onEdit={openEdit}
               onDelete={deleteSchedule}

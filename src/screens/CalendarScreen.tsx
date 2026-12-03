@@ -7,7 +7,7 @@ import {
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { C, WEEK_DAYS } from '../theme';
-import { Schedule, ScheduleType, ItemType, ITEM_NAME, normalizeScheduleType } from '../data';
+import { Schedule, ScheduleType, ItemType, ITEM_NAME, itemProgress, normalizeScheduleType, resolveItems } from '../data';
 import {
   buildMonthCells, Cell, completedStreak, dateKey, dateKeyOf, isFinished, parseDateInput, sameDay,
   timeToMinutes, weekdayIndex,
@@ -20,12 +20,13 @@ type Props = {
   /** 全部日程（本页按选中日期过滤并排序） */
   schedules: Schedule[];
   /**
-   * 今天有没有有效训练记录（至少跳了 1 个）。
+   * 所有「真的练过」的日期（YYYY-MM-DD，且至少跳了 1 个）。
    *
-   * 首页火焰的点亮依据之一：只要今天运动了就算，不要求把清单上的每一项都勾完 ——
-   * 练了 3 项里的 1 项也是练了，不能因为剩下 2 项没做就把火苗按灭。
+   * 首页火焰和历史日期的点亮依据：只要那天运动了就算，不要求把清单上的每一项都勾完 ——
+   * 两项做了 1 项也是练了，不能因为剩下 1 项没做就把这一天按成「没练」。
+   * 完成率另算（积累页），不用它来否定已经发生的运动。
    */
-  trainedToday?: boolean;
+  trainedDays?: Set<string>;
   /** 初始显示日期，默认今天（新增日程后跳到对应日期用） */
   initialDate?: { y: number; m: number; d: number };
   onOpenProfile: () => void;
@@ -91,6 +92,7 @@ const BAND = '#F2F3F6';
 const SESSION_SEED = Math.floor(Math.random() * 100000);
 
 /** 日期串 + 会话种子 → 落在 [0, len) 的起始序号。同一天内恒定 */
+const NO_DAYS: Set<string> = new Set();
 function seedIndex(key: string, len: number): number {
   if (len <= 0) return 0;
   let h = SESSION_SEED;
@@ -203,11 +205,14 @@ const HISTORY_DONE_SUBS = [
   '一条没落，很稳',
   '收工，明天见',
 ];
-/** 历史一条没完成：不追问原因、不替他下结论，只往前看 */
+/**
+ * 历史一项都没勾、也没有训练记录：不追问原因、不替他下结论，只往前看。
+ * 「就当休息了」是替他认定那天算什么，犯红线③，撤掉。
+ */
 const HISTORY_MISS_SUBS = [
   '不影响后面的',
-  '就当休息了',
   '不用回头算',
+  '计划还在，随时能接着用',
 ];
 /** 历史只排了休息、已打卡：恢复日也值得被承认 */
 const REST_DONE_SUBS = [
@@ -531,7 +536,7 @@ const MonthGrid = memo(function MonthGrid({
 function CalendarScreen({
   onOpenProfile, onOpenAdd, onOpenDetail, onOpenPicker, onSelectDate,
   onOpenSettings, schedules, initialDate, onToggleComplete, avatar,
-  onGoTrain, onAddAt, onOpenReport, onAddQuick, onFrost, trainedToday = false,
+  onGoTrain, onAddAt, onOpenReport, onAddQuick, onFrost, trainedDays = NO_DAYS,
 }: Props) {
   const today = useMemo(() => new Date(), []);
   // 长按新建：用 ref 中转，保持 pressDayLong 的 useCallback 引用稳定
@@ -808,6 +813,12 @@ function CalendarScreen({
   const dayKey = dateKey(sel.y, sel.m, sel.d);
   // 今天：用来判断某条日程是否已经"隔天超时"
   const todayKey = dateKey(today.getFullYear(), today.getMonth(), today.getDate());
+  /**
+   * 今天有没有有效训练记录。
+   * 从日期集合里现取，不单独传一个布尔 —— 历史日期要用同一份数据判断，
+   * 两个入口各存一份很容易出现「今天亮了、昨天没亮」的不一致。
+   */
+  const trainedToday = trainedDays.has(todayKey);
 
   // 选中那天的日程，按开始时间排序
   const daySchedules = useMemo(
@@ -846,15 +857,17 @@ function CalendarScreen({
   const statsBar = useMemo(() => {
     const done = schedules.filter((s) => isFinished(s, todayKey));
     const doneDates = done.map((s) => s.date);
-    const baseStreak = completedStreak(doneDates);
     /*
-     * 连击的口径：已完成日程（休息日也算，那是计划内的恢复）+ 今天有训练记录。
-     * completedStreak 今天没勾就从昨天往前数，所以「今天练了但没勾日程」要手动 +1，
-     * 否则会出现「火焰亮了、连击数却没把今天算进去」这种自相矛盾的样子。
+     * 连击的口径：已完成日程（休息日也算，那是计划内的恢复）∪ 有效训练记录。
+     *
+     * 只认日程会出现「火焰亮着、连击却断了」这种自相矛盾 —— 他昨天真练了，
+     * 只是没勾日程。未来日期不进并集：还没到那天，不可能运动过。
      */
-    const streak = trainedToday && !doneDates.includes(todayKey)
-      ? baseStreak + 1
-      : baseStreak;
+    const activeDates = new Set<string>(doneDates);
+    trainedDays.forEach((d) => {
+      if (d <= todayKey) activeDates.add(d);
+    });
+    const streak = completedStreak([...activeDates]);
     // 月前缀用 dateKey 生成，省掉手写补零：'2026-11'
     const monthPrefix = dateKey(sel.y, sel.m, 1).slice(0, 7);
     const month = schedules.filter((s) => s.date.startsWith(monthPrefix));
@@ -885,13 +898,18 @@ function CalendarScreen({
       isPastDay: dayKey < todayKey,
       isFutureDay: dayKey > todayKey,
     };
-  }, [schedules, sel, todayKey, dayKey, today, trainedToday]);
+  }, [schedules, sel, todayKey, dayKey, today, trainedDays]);
 
   /**
-   * 有没有过日程记录：休息日也算（它同样是一条排过的安排，说明这个人来过），
-   * 只有把所有日程全删光，或者从来没排过，才是真正的「第一次来」。
+   * 这个人有没有「来过」的痕迹：排过日程，或者练过至少一次。
+   *
+   * 只看日程会漏掉一类常见用户 —— 从训练页直接开跳、从不建日程。
+   * 对他们说「第一次来？」是错的，加号也会一直不出现。
    */
-  const hasRecord = useMemo(() => schedules.length > 0, [schedules]);
+  const hasRecord = useMemo(
+    () => schedules.length > 0 || trainedDays.size > 0,
+    [schedules, trainedDays],
+  );
 
   /**
    * 右侧那个动作到底是什么，决定副行该怎么引导：
@@ -967,7 +985,13 @@ function CalendarScreen({
     // 训练与休息分开：文案要对得上「练了」还是「歇了」，不能混着说
     const trainList = daySchedules.filter(isTraining);
     const trainTotal = trainList.length;
-    const trainDone = trainList.filter((s) => isFinished(s, todayKey)).length;
+    /*
+     * 清单项层面的进度，历史判定用它而不是「日程条数」。
+     *
+     * 一条日程里常有两项，做完 1 项时这条日程的 completed 仍是 false ——
+     * 按条数算会把「练了一半」误判成「没练」，这正是用户最早反馈的那一幕。
+     */
+    const itemStat = itemProgress(trainList.flatMap((s) => resolveItems(s)));
 
     // 未来：还没发生，只陈述排了几条，不做任何评价
     if (statsBar.isFutureDay) {
@@ -1004,35 +1028,51 @@ function CalendarScreen({
             subPool: buildPool(REST_MISS_SUBS),
           };
       }
-      if (trainDone === trainTotal) {
+      if (itemStat.total > 0 && itemStat.done === itemStat.total) {
         return {
           icon: 'checkmark-circle', color: C.done, text: '全部完成',
           subPool: buildPool(HISTORY_DONE_SUBS),
         };
       }
-      if (trainDone > 0) {
+      /*
+       * 有运动、但清单没全勾完 —— 统一成「完成了一部分」，全套只用这一套话术。
+       *
+       * 两条路都算这一天动了：
+       *   · 清单里至少勾完一项（itemStat.done > 0）
+       *   · 那天有有效训练记录（从训练页直接练的，可能一项都没勾）
+       *
+       * 这里的判断只管「那天动了没有」；完成率是另一件事，留给积累页统计，
+       * 不拿完成率来熄灭已经发生的运动。
+       *
+       * 数字必须就地生成（含当天真实项数），否则会写成写死的示例值。
+       */
+      if (itemStat.done > 0 || trainedDays.has(dayKey)) {
         return {
           icon: 'checkmark-circle-outline', color: C.halfUp,
-          text: `完成 ${trainDone}/${trainTotal}`,
-          // 这组含当天真实数字，只能就地生成；leftView 本身是 useMemo，
-          // 依赖不变时数组引用稳定，不会把轮播计时器重置
+          text: '完成了一部分',
           subPool: buildPool([
-            `还剩 ${trainTotal - trainDone} 条没勾`,
-            '补上就齐了',
-            '差一点点',
+            `还差 ${itemStat.total - itemStat.done} 项，不急在这天`,
+            '练过的都算数',
+            '这天的记录已经留下了',
           ]),
         };
       }
-      // 「大概是忙忘了」是替用户下结论（红线③），换成翻篇的说法
+      // 一项没勾、也没有训练记录：只陈述，不追问原因、不替他定性
       return {
-        icon: 'ellipse-outline', color: C.gray, text: '那天没练，翻篇了',
+        icon: 'ellipse-outline', color: C.gray, text: `勾上 0/${itemStat.total}`,
         subPool: buildPool(HISTORY_MISS_SUBS),
       };
     }
 
     // 今天：火焰三态，严格对应「今天做到了没有」
-    // ① 今天已经算完成（训练勾了 / 今天的休息日已到 / 有训练记录）→ 实心，真的点亮了
-    if (doneCount > 0 || trainedToday) {
+    /*
+     * ① 今天已经动过 → 实心。
+     *
+     * 三个入口任意一个成立就算：整条日程完成、清单里至少勾完一项、
+     * 或者有有效训练记录。只认第一条会把「两项做完 1 项」判成没动，
+     * 火焰灭着、人其实练过了。
+     */
+    if (doneCount > 0 || itemStat.done > 0 || trainedToday) {
       // 只有"今天光有休息日程、也没真练"才算纯休息日；真练过就不能说「该歇就歇」
       const restOnlyToday = trainTotal === 0 && total > 0 && !trainedToday;
       return {
@@ -1080,7 +1120,7 @@ function CalendarScreen({
       subPool: buildPool(hasRecord ? EMPTY_TODAY_SUBS : NEW_USER_SUBS),
       firstVisit: !hasRecord,
     };
-  }, [daySchedules, statsBar, hasRecord, rightCta, dayKey, todayKey, trainedToday]);
+  }, [daySchedules, statsBar, hasRecord, rightCta, dayKey, todayKey, trainedToday, trainedDays]);
 
   const prevDate = new Date(view.y, view.m - 1, 1);
   const nextDate = new Date(view.y, view.m + 1, 1);
@@ -1685,6 +1725,7 @@ function CalendarScreen({
               key={s.id}
               item={s}
               todayKey={todayKey}
+              trained={trainedDays.has(s.date)}
               onPress={() => onOpenDetail(s)}
               onToggle={() => onToggleComplete(s.id)}
               onGoTrain={onGoTrain}
