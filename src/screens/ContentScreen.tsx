@@ -22,6 +22,8 @@ type Props = {
   best: Record<SpeedMode, number>;
   onOpenMap: () => void;
   onOpenSpeedMap: (mode: SpeedMode) => void;
+  /** 吸底「点我做规划」：进基础规划页 */
+  onPlan: () => void;
   onSoon: (msg: string) => void;
 };
 
@@ -105,7 +107,7 @@ function Rings() {
  * 没有成绩时就是 0 段，不是示例值 —— 首页和地图读的是同一份数据。
  */
 function ContentScreen({
-  stats, best, onOpenMap, onOpenSpeedMap, onSoon,
+  stats, best, onOpenMap, onOpenSpeedMap, onPlan, onSoon,
 }: Props) {
   const total = STAGES.length;
   const speedTotal = SPEED_STAGES.length;
@@ -324,14 +326,14 @@ function ContentScreen({
         <TouchableOpacity
           style={styles.planPill}
           activeOpacity={0.9}
-          onPress={() => onSoon('智能规划即将上线')}
+          onPress={onPlan}
           accessibilityRole="button"
-          accessibilityLabel="点我做规划，说个目标，帮你排进日历"
+          accessibilityLabel="点我做规划，按基础计划安排训练日程"
         >
           <Ionicons name="sparkles-outline" size={19} color={C.white} />
           <View style={styles.aiText}>
             <Text style={styles.aiTitle}>点我做规划</Text>
-            <Text style={styles.aiSub}>说个目标，我帮你排进日历</Text>
+            <Text style={styles.aiSub}>先按基础排，再按自己的感觉调</Text>
           </View>
           <Text style={styles.aiGo}>→</Text>
         </TouchableOpacity>

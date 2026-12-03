@@ -51,11 +51,16 @@ import ContentScreen from './src/screens/ContentScreen';
 import GrowthScreen from './src/screens/GrowthScreen';
 import GradeMapScreen from './src/screens/GradeMapScreen';
 import SpeedMapScreen from './src/screens/SpeedMapScreen';
+import PlanScreen from './src/screens/PlanScreen';
 import CountScreen from './src/screens/CountScreen';
 import {
   loadGradeProgress, saveGradeProgress, stageStats,
 } from './src/content/gradeProgress';
 import type { SpeedMode } from './src/content/speedGrades';
+import {
+  DEFAULT_PLAN, loadPlan, planStartKey, planToSchedules, savePlan,
+  type PlanDay, type PlanSpan,
+} from './src/plan';
 
 // 尚未开发的功能页配置（训练 / 内容 / 积累都已经是真实页面，只剩「星球」还走这个占位模板）
 const featureConfig: Record<string, {
@@ -77,7 +82,7 @@ const featureConfig: Record<string, {
 // 页面类型：主界面 / 添加 / 详情 / 我的 / 资料编辑 / 设置 / 历史日程 / 段位地图
 type Page =
   | 'main' | 'add' | 'detail' | 'profile' | 'profileEdit' | 'report' | 'settings'
-  | 'history' | 'grades' | 'speedMap' | 'jump' | 'workouts';
+  | 'history' | 'grades' | 'speedMap' | 'jump' | 'workouts' | 'plan';
 
 // 四个功能页的顺序（切 tab 时按需挂载、挂载后常驻）
 const FEATURE_TABS: TabKey[] = ['train', 'planet', 'content', 'growth'];
@@ -112,6 +117,19 @@ export default function App() {
 
   // 全部日程：新增 / 删除 / 完成状态都直接改这里，日历页按日期过滤展示
   const [schedules, setSchedules] = useState<Schedule[]>(initialSchedules);
+
+  /**
+   * 基础规划模板（固定 7 天循环）。
+   *
+   * 和 schedules 分开存两份：模板是「以后每次排都要用的样子」，
+   * 日程是「已经排到某一天的事」。用户在规划页把周二改成休息，
+   * 不该回头把上周已经排好的周二训练也改掉。
+   */
+  const [plan, setPlan] = useState<PlanDay[]>(DEFAULT_PLAN);
+  /** 写盘防抖：连续点步进器时合并成一次，别每个「+」都写一次盘 */
+  const planSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const planRef = useRef(plan);
+  planRef.current = plan;
 
   // 个人资料：头像 / 名字 / 生日，"我的"页与编辑页共用
   const [profile, setProfile] = useState<Profile>(initialProfile);
@@ -257,6 +275,26 @@ export default function App() {
     if (!gradeLoaded.current) return;
     void saveGradeProgress(gradeDone);
   }, [gradeDone]);
+
+  /** 规划模板：读一次就够。没有存过 / 读坏了都回默认（loadPlan 内部兜底） */
+  useEffect(() => {
+    let alive = true;
+    void loadPlan().then((days) => {
+      if (alive) setPlan(days);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  /**
+   * 退出时把还没写盘的规划补上。
+   * 没有这一步，用户在 300ms 防抖窗口里直接杀进程，最后一次编辑会丢。
+   */
+  useEffect(() => () => {
+    if (planSaveTimer.current !== null) {
+      clearTimeout(planSaveTimer.current);
+      void savePlan(planRef.current);
+    }
+  }, []);
 
   /**
    * 提醒排程：日程一变就把待发提醒全量重排一遍。
@@ -434,6 +472,8 @@ export default function App() {
       if (p === 'settings') return settingsFrom.current;
       // 段位地图只从「内容」页进，返回就是主界面（内容 tab 还在原位）
       if (p === 'grades' || p === 'speedMap') return 'main';
+      // 规划页从内容页的吸底胶囊、积累页置顶卡两处进；返回都回主界面
+      if (p === 'plan') return 'main';
       return 'main';
     });
     setEditingId(null);
@@ -1186,6 +1226,72 @@ export default function App() {
     speedMapMode.current = mode;
     setPage('speedMap');
   }, []);
+
+  /** 规划页：内容页吸底胶囊、积累页置顶卡两处共用这一个入口 */
+  const openPlan = useCallback(() => setPage('plan'), []);
+
+  /**
+   * 规划模板编辑：内存立刻更新，写盘防抖 300ms。
+   * 不做「保存」按钮 —— 用户离开页面时不该还需要记得按什么。
+   */
+  const updatePlan = useCallback((days: PlanDay[]) => {
+    setPlan(days);
+    if (planSaveTimer.current !== null) clearTimeout(planSaveTimer.current);
+    planSaveTimer.current = setTimeout(() => {
+      planSaveTimer.current = null;
+      void savePlan(days);
+    }, 300);
+  }, []);
+
+  /**
+   * 一键把模板排进日历。
+   *
+   * 从**今天**开始按 7 天循环往后展开，不绑定星期几 —— 任何一天点进来都能用，
+   * 不会出现「今天周四，只能排到下周一」。
+   *
+   * 和已有安排时间重叠的那天**跳过**，不覆盖：用户可能已经在那个时段排了别的事，
+   * 静默盖掉比少排一天糟糕得多。跳过几条会在提示里说清楚。
+   */
+  const arrangePlan = useCallback((span: PlanSpan) => {
+    // 已过 19:30 就顺延到明天，否则第一条一生成就是「已过时」
+    const startKey = planStartKey();
+    const drafts = planToSchedules(planRef.current, startKey, span);
+
+    // 按日期建索引，避免每一条草稿都扫一遍全表
+    const busy = new Map<string, { s: number; e: number }[]>();
+    for (const o of latest.current.schedules) {
+      const range = { s: timeToMinutes(o.start), e: timeToMinutes(o.end) };
+      const arr = busy.get(o.date);
+      if (arr) arr.push(range);
+      else busy.set(o.date, [range]);
+    }
+
+    const keep = drafts.filter((d) => {
+      const s = timeToMinutes(d.start);
+      const e = timeToMinutes(d.end);
+      return !(busy.get(d.date) ?? []).some((r) => s < r.e && r.s < e);
+    });
+
+    const mkId = () => `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const items: Schedule[] = keep.map((d) => ({ ...d, id: mkId() }));
+
+    setSchedules((list) => [...list, ...items]);
+    // 排完停在今天，用户抬头就能看到第一条
+    setJumpDate(parseDateKey(startKey));
+    setPage('main');
+
+    const skipped = drafts.length - items.length;
+    if (items.length === 0) {
+      showToast('这些日子都已有安排，没有新增');
+    } else {
+      showToast(skipped > 0
+        ? `已排入 ${items.length} 天 · ${skipped} 天已有安排已跳过`
+        : `已排入 ${items.length} 天`);
+    }
+    return { added: items.length, skipped };
+  }, [showToast]);
+
+
   /** 段位地图里标记 / 取消「已掌握」。通关要整段掌握，但只要上一段过半，下一段就能挑战 */
   const toggleGradeAction = useCallback((key: string) => {
     gradeTouched.current = true;
@@ -1274,6 +1380,7 @@ export default function App() {
                 best={speedBest}
                 onOpenMap={openGrades}
                 onOpenSpeedMap={openSpeedMap}
+                onPlan={openPlan}
                 onSoon={pressSoon}
               />
             ) : k === 'growth' ? (
@@ -1285,7 +1392,7 @@ export default function App() {
                 trainedDays={trainedDays}
                 stats={gradeStat}
                 onSoon={pressSoon}
-                onPlan={() => pressSoon('智能规划即将上线')}
+                onPlan={openPlan}
               />
             ) : (
               <FeatureScreen
@@ -1425,6 +1532,20 @@ export default function App() {
               key={speedMapMode.current}
               best={speedBest}
               initialMode={speedMapMode.current}
+              onBack={goBack}
+            />
+          </SlideScreen>
+
+          {/* 基础规划：上半编辑 7 天模板，下半选跨度一键排进日历 */}
+          <SlideScreen
+            visible={page === 'plan'}
+            topInset={topInset}
+            bottomInset={bottomInset}
+          >
+            <PlanScreen
+              plan={plan}
+              onChange={updatePlan}
+              onArrange={arrangePlan}
               onBack={goBack}
             />
           </SlideScreen>
