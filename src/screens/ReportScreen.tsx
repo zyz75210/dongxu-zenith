@@ -146,12 +146,15 @@ function ReportScreen({
     if (scope === 'month') return `${anchor.y} 年 ${anchor.m + 1} 月`;
     const s = parseDateKey(week.startKey);
     const e = parseDateKey(week.endKey);
-    if (!s || !e) return '';
-    const head = s.y === e.y ? '' : `${s.y}年`;
-    const tail = s.m === e.m
-      ? `${e.d}日`
-      : `${e.y !== s.y ? `${e.y}年` : ''}${e.m + 1}月${e.d}日`;
-    return `${head}${s.m + 1}月${s.d}日 - ${tail}`;
+    /*
+     * 跨年那一周（一年只遇到一次）用点分写法：2026.12.29 - 2027.1.4。
+     * 「2026年12月29日 - 2027年1月4日」比这一行能给的宽度长，会把左右箭头挤出去；
+     * 而省掉年份又看不出是跨年，所以只在这一个分支换成紧凑写法。
+     * 同月则把第二个「12月」省掉 —— 一眼能看出是同一段。
+     */
+    if (s.y !== e.y) return `${s.y}.${s.m + 1}.${s.d} - ${e.y}.${e.m + 1}.${e.d}`;
+    if (s.m === e.m) return `${s.m + 1}月${s.d}日 - ${e.d}日`;
+    return `${s.m + 1}月${s.d}日 - ${e.m + 1}月${e.d}日`;
   }, [scope, anchor.y, anchor.m, week.startKey, week.endKey]);
 
   /** 已经在「最新那一段」时，前进键变灰：报告不写未来 */
@@ -212,7 +215,9 @@ function ReportScreen({
           <TouchableOpacity style={styles.monthBtn} onPress={() => shift(-1)} activeOpacity={0.7}>
             <Ionicons name="chevron-back-outline" size={16} color={C.text} />
           </TouchableOpacity>
-          <Text style={styles.monthText}>{periodLabel}</Text>
+          <Text style={styles.monthText} numberOfLines={1} ellipsizeMode="middle">
+            {periodLabel}
+          </Text>
           <TouchableOpacity
             style={[styles.monthBtn, atLatest && styles.monthBtnOff]}
             onPress={() => shift(1)}
@@ -362,7 +367,15 @@ const styles = StyleSheet.create({
     backgroundColor: C.soft, alignItems: 'center', justifyContent: 'center',
   },
   monthBtnOff: { backgroundColor: '#FAFBFC' },
-  monthText: { fontSize: 15, fontWeight: '600', color: C.text, textAlign: 'center' },
+  /*
+   * flexShrink + 单行省略：极端长文案（系统字体放大 / 320 宽屏）时宁可把中间
+   * 打上「…」，也不许把左右箭头挤出去 —— 箭头是这一行唯一的操作，不能被文字顶走。
+   * 省略放中间而不是尾部：区间的头尾（哪天到哪天）都得看得见。
+   */
+  monthText: {
+    fontSize: 15, fontWeight: '600', color: C.text, textAlign: 'center',
+    flexShrink: 1, minWidth: 0,
+  },
 
   card: {
     flexDirection: 'row', alignItems: 'center',

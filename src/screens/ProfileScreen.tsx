@@ -132,10 +132,11 @@ function ProfileScreen({
           style={styles.avatar}
         />
         <View style={styles.userInfo}>
-          <View style={styles.nameRow}>
-            <Text style={styles.name}>{profile.name}</Text>
-            <View style={styles.lvBadge}><Text style={styles.lvText}>L9</Text></View>
-          </View>
+          {/*
+            这里原来挂着一个写死的「L9」徽章：等级体系还没做，那个 9 是设计稿
+            带来的示意值。用户会当成自己的真实等级看，先撤掉 —— 等有等级数据再回来。
+          */}
+          <Text style={styles.name}>{profile.name}</Text>
           {/*
             这里原来有一句写死的「加入 428 天」。
             Profile 里没有注册时间字段，那个数字是设计稿带过来的示意值 ——
@@ -240,10 +241,7 @@ const styles = StyleSheet.create({
   userRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
   avatar: { width: 56, height: 56, borderRadius: 28 },
   userInfo: { marginLeft: 14, flex: 1 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   name: { fontSize: 17, fontWeight: '600', color: C.text },
-  lvBadge: { backgroundColor: '#EAF1FE', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5 },
-  lvText: { fontSize: 10, color: C.primary, fontWeight: '600' },
   meta: { fontSize: 11, color: C.gray, marginTop: 4 },
   emailRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
   email: { fontSize: 10, color: C.gray, flexShrink: 1 },

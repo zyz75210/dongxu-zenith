@@ -12,7 +12,7 @@ import type { Schedule } from '../data';
 import type { Workout } from '../workout';
 import { isLit, type StageStat } from '../content/gradeProgress';
 import { speedLevel } from '../content/speedGrades';
-import { activeDatesOf, longestStreak } from '../utils/streak';
+import { longestTrainingStreak, restDatesOf, trainingDatesOf } from '../utils/streak';
 import { dateKeyOf } from '../utils/date';
 
 /**
@@ -226,7 +226,10 @@ function GrowthScreen({ totals, workouts, schedules, trainedDays, stats, onSoon,
      * 会觉得自己什么都没做成 —— 最长那个数才是他真正做到过的。
      * 日期集合和连击同源，不另算一套。
      */
-    const longest = longestStreak(activeDatesOf(schedules, trainedDays, todayKey));
+    const longest = longestTrainingStreak(
+      trainingDatesOf(schedules, trainedDays, todayKey),
+      restDatesOf(schedules, todayKey),
+    );
     // 花样：点亮段数（和知识库首页同一个 isLit 判定）
     const flowerLit = stats.filter(isLit).length;
 

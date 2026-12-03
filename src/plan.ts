@@ -282,9 +282,18 @@ export function planToSchedules(
     }));
 
     const lead = items[0];
+    /*
+     * 标题带日期编号：「12.3跳绳训练」。
+     *
+     * 原来所有规划日程都叫「跳绳训练」，一周排下来在历史 / 清单里全是同名，
+     * 光看标题分不清哪天是哪条。日期放前缀而不是后缀，是因为窄屏会截断尾部，
+     * 前缀保证「哪一天」这件事永远先被看到。用「月.日」而不是「12月3日」：
+     * 日程胶囊一行只有那么大，短一点才不挤掉后面的动作。
+     */
+    const [, mm, dd] = date.split('-').map(Number);
     out.push({
       date,
-      title: '跳绳训练',
+      title: `${mm}.${dd}跳绳训练`,
       start,
       end,
       type: 'train',

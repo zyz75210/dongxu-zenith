@@ -78,6 +78,12 @@ type Props = {
   onDeleteMany: (ids: string[]) => void;
   /** 清零累计数据（编辑模式里明确确认后才调） */
   onResetTotals: () => void;
+  /**
+   * 历史最长连击（只数训练日，休息日只接不数）。
+   * 由 App 用和积累页同一个函数算好传进来 ——
+   * 本页若自己按训练记录再数一遍，只排计划、不进训练页的用户会看到一个偏小的数。
+   */
+  streakBest: number;
 };
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -110,7 +116,7 @@ function groupTitleOf(key: string, now: Date): string {
  * 累计数据**不开放手改** —— 那一屏只提供一个「历史记录归零」，避免数字被改得对不上记录。
  */
 function WorkoutListScreen({
-  active, workouts, totals, onBack, onRename, onDelete, onDeleteMany, onResetTotals,
+  active, workouts, totals, onBack, onRename, onDelete, onDeleteMany, onResetTotals, streakBest,
 }: Props) {
   /** 正在改名的记录；null = 弹窗关着 */
   const [renaming, setRenaming] = useState<Workout | null>(null);
@@ -596,10 +602,15 @@ function WorkoutListScreen({
               <View style={styles.sumDivider} />
 
               <View style={styles.sumItem}>
-                <Text style={styles.sumLabel}>连续训练</Text>
+                {/*
+                  标「最长连续」而不是「连续训练」：这个数取的是历史最长一段，
+                  不是当前还在延续的连击（那个在首页）。写"连续训练"会让人
+                  以为在说自己现在连着多少天。
+                */}
+                <Text style={styles.sumLabel}>最长连续</Text>
                 <View style={styles.sumValueRow}>
-                  <Text style={styles.sumValue}>{stats.streakDays}</Text>
-                  <Text style={styles.sumUnit}>天最高</Text>
+                  <Text style={styles.sumValue}>{streakBest}</Text>
+                  <Text style={styles.sumUnit}>天</Text>
                 </View>
               </View>
             </View>

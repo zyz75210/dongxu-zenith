@@ -15,8 +15,8 @@ import {
   checkNotifyHealth, consumeFreshGrant, deviceBrand, isWithinLeadWindow, needsBatteryHint,
   openAppSystemSettings, REMIND_MINUTES, syncReminders,
 } from './src/notifications';
-import { parseDateKey, dateKeyOf, completedStreak, isFinished, timeToMinutes, repeatDates } from './src/utils/date';
-import { trainingStreak } from './src/utils/streak';
+import { parseDateKey, dateKeyOf, isFinished, timeToMinutes, repeatDates } from './src/utils/date';
+import { longestTrainingStreak, restDatesOf, trainingDatesOf, trainingStreak } from './src/utils/streak';
 import { weekExecution } from './src/growth';
 import { completeTick } from './src/utils/haptics';
 import BottomNav, { TabKey } from './src/components/BottomNav';
@@ -932,6 +932,18 @@ export default function App() {
     return days;
   }, [workouts]);
 
+  /**
+   * 历史最长连击：成绩页顶部那个数用它，和积累页火花卡同一个函数。
+   * 口径 = 只数训练日，休息日只接不数（见 src/utils/streak.ts）。
+   */
+  const streakBest = useMemo(() => {
+    const todayKey = dateKeyOf(new Date());
+    return longestTrainingStreak(
+      trainingDatesOf(schedules, trainedDays, todayKey),
+      restDatesOf(schedules, todayKey),
+    );
+  }, [schedules, trainedDays]);
+
   const profileStats = useMemo(() => {
     // 休息日不需要用户勾，日期到了就算完成 —— 统一走 isFinished，避免和首页口径不一致
     const nowKey = dateKeyOf(new Date());
@@ -1739,6 +1751,7 @@ export default function App() {
               onDeleteMany={deleteWorkouts}
               totals={totals}
               onResetTotals={resetTotals}
+              streakBest={streakBest}
             />
           </SlideScreen>
       </BlurTargetView>
