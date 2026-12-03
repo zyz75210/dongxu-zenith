@@ -1,12 +1,16 @@
-import React, { memo } from 'react';
+import React, { memo, useState } from 'react';
 import {
   ScrollView, StyleSheet, Text, TouchableOpacity, View,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import Svg, {
+  Circle, Defs, LinearGradient, Path, Rect, Stop,
+} from 'react-native-svg';
 import { C } from '../theme';
 import { STAGES } from '../content/grades';
-import { type StageStat, isLit, stageStates } from '../content/gradeProgress';
+import {
+  type StageStat, isLit, stageStates, unlockNeed,
+} from '../content/gradeProgress';
 
 type Props = {
   /** 每一段的「已掌握 / 总数」：点亮判断在 gradeProgress 里，这里只负责显示 */
@@ -15,13 +19,115 @@ type Props = {
   onSoon: (msg: string) => void;
 };
 
-/** 阶梯条：按段位状态上色，越往后越高，一眼能看出难度在往上走 */
-const ZONE_TAGS = ['基础', '步伐', '多摇'];
+type SpeedMode = 'alternate' | 'together';
 
+/** 换脚跳：单腿支撑、另一腿抬膝，手臂一前一后 */
+function AlternateIcon({ color }: { color: string }) {
+  return (
+    <Svg width={21} height={25} viewBox="0 0 24 28" fill="none">
+      <Circle cx={12} cy={5.4} r={2.4} stroke={color} strokeWidth={1.9} />
+      <Path d="M12 8.2V15.2" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Path d="M12 15.2 10.1 23.8" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Path
+        d="M12 15.2 16.4 16.8 15.5 20.6"
+        stroke={color}
+        strokeWidth={1.9}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path d="M12 10.6 8.2 13.4" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Path d="M12 10.6 16 9" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+/** 并脚跳：双腿并拢、双臂上举 */
+function TogetherIcon({ color }: { color: string }) {
+  return (
+    <Svg width={21} height={25} viewBox="0 0 24 28" fill="none">
+      <Circle cx={12} cy={6} r={2.4} stroke={color} strokeWidth={1.9} />
+      <Path d="M12 8.6V15.6" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Path
+        d="M12 15.6 11 23.8M12 15.6l1 8.2"
+        stroke={color}
+        strokeWidth={1.9}
+        strokeLinecap="round"
+      />
+      <Path
+        d="M12 10.8 8.8 4.9M12 10.8l3.2-5.9"
+        stroke={color}
+        strokeWidth={1.9}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+/** 卡片渐变：两张卡各用一个 id，避免同一页里 id 撞车 */
+function CardGradient({
+  id, from, mid, to,
+}: { id: string; from: string; mid: string; to: string }) {
+  return (
+    <Svg style={styles.grad} preserveAspectRatio="none" pointerEvents="none">
+      <Defs>
+        <LinearGradient id={id} x1="0" y1="0" x2="0.9" y2="1">
+          <Stop offset="0" stopColor={from} />
+          <Stop offset="0.55" stopColor={mid} />
+          <Stop offset="1" stopColor={to} />
+        </LinearGradient>
+      </Defs>
+      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+    </Svg>
+  );
+}
+
+/** 两张卡共用的装饰圆环，不参与点击 */
+function Rings() {
+  return (
+    <>
+      <View pointerEvents="none" style={[styles.ring, styles.ringBig]} />
+      <View pointerEvents="none" style={[styles.ring, styles.ringSmall]} />
+    </>
+  );
+}
+
+/**
+ * 知识库首页。
+ *
+ * 两张主卡固定同高（200）：花样卡的信息行数比速度卡少，靠内部间距吸收差额，
+ * 不能一张用 minHeight 一张用 height —— 那样任何一边文案换行都会把两张卡拉得一高一低。
+ *
+ * 速度卡的两个跳法进度目前是 0：`zenith.speedGrades.v1` 还没接，0 是「尚未获得段位」
+ * 的真实状态，不是示例值。等速度段位地图做完，把这里换成读取各自进度即可。
+ */
 function ContentScreen({ stats, onOpenMap, onSoon }: Props) {
   const total = STAGES.length;
   const states = stageStates(stats);
   const litCount = stats.filter(isLit).length;
+
+  const [speedMode, setSpeedMode] = useState<SpeedMode>('alternate');
+  const speedLv = 0;
+
+  // 当前该看哪一段：第一个还没通关的段；全部通关时停在最后一段
+  const firstOpen = states.findIndex((s) => s !== 'done');
+  const focusIdx = firstOpen === -1 ? total - 1 : firstOpen;
+  const allDone = firstOpen === -1;
+  const focusStat = stats[focusIdx];
+  const nextStage = STAGES[focusIdx + 1];
+  const need = focusStat ? Math.max(0, unlockNeed(focusStat.total) - focusStat.got) : 0;
+
+  let stageNote: string;
+  if (allDone) {
+    stageNote = '九段全部点亮';
+  } else if (nextStage) {
+    stageNote = need > 0
+      ? `${STAGES[focusIdx].lv}进行中 · 还差 ${need} 个动作到${nextStage.lv}`
+      : `${STAGES[focusIdx].lv}进行中 · 可以挑战${nextStage.lv}`;
+  } else {
+    stageNote = `${STAGES[focusIdx].lv}进行中`;
+  }
+
+  const modeWord = speedMode === 'alternate' ? '换脚' : '并脚';
 
   return (
     <ScrollView
@@ -35,42 +141,42 @@ function ContentScreen({ stats, onOpenMap, onSoon }: Props) {
         <Text style={styles.sub}>为你的每一次运动 Find 灵感</Text>
       </View>
 
+      {/* ================= 花样跳绳 ================= */}
       <TouchableOpacity
-        style={styles.heroWrap}
+        style={styles.cardShadow}
         activeOpacity={0.94}
         onPress={onOpenMap}
+        accessibilityRole="button"
+        accessibilityLabel={`花样跳绳段位制，已点亮 ${litCount} 段，进入地图`}
       >
-        <View style={styles.hero}>
-          {/* 渐变底：用 svg 画，不额外引第三方渐变库
-              尺寸只交给 absoluteFill 决定；再写 width/height="100%" 会出现「量到的尺寸比卡片小一点」，
-              卡片自身的深蓝底色就沿右边和下边露出来，看着像黑边 */}
-          <Svg style={styles.heroGrad} preserveAspectRatio="none" pointerEvents="none">
-            <Defs>
-              <LinearGradient id="heroGrad" x1="0" y1="0" x2="0.9" y2="1">
-                <Stop offset="0" stopColor="#153E82" />
-                <Stop offset="0.55" stopColor="#2F6FD0" />
-                <Stop offset="1" stopColor="#6AAEF2" />
-              </LinearGradient>
-            </Defs>
-            <Rect x="0" y="0" width="100%" height="100%" fill="url(#heroGrad)" />
-          </Svg>
+        <View style={styles.card}>
+          <CardGradient
+            id="flowerGrad"
+            from="#153E82"
+            mid="#2F6FD0"
+            to="#6AAEF2"
+          />
+          <Rings />
 
-          {/* 圆环纹理：装饰，不参与点击 */}
-          <View pointerEvents="none" style={styles.ringBig} />
-          <View pointerEvents="none" style={styles.ringSmall} />
-
-          <View style={styles.heroTop}>
-            <Text style={styles.eyebrow}>SYSTEM · 段位体系</Text>
-            <View style={styles.noPill}>
-              <Text style={styles.noText}>已点亮 {litCount} / {total} 段</Text>
+          <View style={styles.cardTop}>
+            <View style={styles.iconBox}>
+              <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
+                <Path
+                  d="M4.5 8.5 8.2 11l3.8-5.6L15.8 11l3.7-2.5-1.9 9.3H6.4L4.5 8.5Z"
+                  stroke="rgba(255,255,255,.96)"
+                  strokeWidth={1.7}
+                  strokeLinejoin="round"
+                />
+              </Svg>
+            </View>
+            <Text style={styles.badgeText}>花样跳绳 · 段位体系</Text>
+            <View style={styles.pill}>
+              <Text style={styles.pillText}>已点亮 {litCount} / {total} 段</Text>
             </View>
           </View>
 
-          <Text style={styles.heroTitle}>跳绳花样段位制</Text>
-          <Text style={styles.heroSub}>九段进阶 · 从并脚跳到四摇</Text>
-          <Text style={styles.heroIntro}>
-            一~三段练基础与双摇，四~六段玩空间和手上花样，七~九段进后摇与翻腾。
-          </Text>
+          <Text style={styles.cardTitle}>花样跳绳段位制</Text>
+          <Text style={styles.cardSub}>九段进阶 · 从并脚跳到四摇</Text>
 
           <View style={styles.ladder}>
             <Text style={styles.ladderCap}>一段</Text>
@@ -78,7 +184,7 @@ function ContentScreen({ stats, onOpenMap, onSoon }: Props) {
               {STAGES.map((s, i) => {
                 // 点亮 = 这一段剩下的未掌握动作 ≤ 2 个，不要求全部清完
                 const on = isLit(stats[i]);
-                // 没点亮但已经解锁 / 已经动手：半透明白，和完全没碰过的灰分开
+                // 没点亮但已解锁 / 已经动手：半透明白，和完全没碰过的灰分开
                 const cur = !on && states[i] !== 'lock';
                 return (
                   <View
@@ -95,25 +201,123 @@ function ContentScreen({ stats, onOpenMap, onSoon }: Props) {
             <Text style={styles.ladderCap}>九段</Text>
           </View>
 
-          <View style={styles.heroBottom}>
-            <View style={styles.tags}>
-              {ZONE_TAGS.map((t) => (
-                <View key={t} style={styles.tag}>
-                  <Text style={styles.tagText}>{t}</Text>
-                </View>
-              ))}
-            </View>
-            <View style={styles.enterBtn}>
-              <Text style={styles.enterText}>进入地图 →</Text>
+          <View style={styles.cardFoot}>
+            <Text style={styles.footNote} numberOfLines={1}>{stageNote}</Text>
+            <View style={styles.enter}>
+              <Text style={styles.enterText}>进入地图</Text>
+              <Text style={styles.enterArrow}>→</Text>
             </View>
           </View>
         </View>
       </TouchableOpacity>
 
+      {/* ================= 速度跳绳 ================= */}
+      <View style={[styles.cardShadow, styles.cardGap]}>
+        <View style={styles.card}>
+          <CardGradient
+            id="speedGrad"
+            from="#123A72"
+            mid="#2A5FAE"
+            to="#4C8BD9"
+          />
+          <Rings />
+
+          <View style={styles.cardTop}>
+            <View style={styles.iconBox}>
+              <Svg width={13} height={14} viewBox="0 0 24 24">
+                <Path
+                  d="M13.2 2 5 14h5.2l-1.4 8 8.2-12h-5.2l1.4-8Z"
+                  fill="rgba(255,255,255,.96)"
+                />
+              </Svg>
+            </View>
+            <Text style={styles.badgeText}>速度跳绳 · 段位体系</Text>
+            <View style={styles.pill}>
+              <Text style={styles.pillText}>{modeWord} {speedLv} / {total} 段</Text>
+            </View>
+          </View>
+
+          <Text style={styles.cardTitle}>速度跳绳段位制</Text>
+          <Text style={styles.cardSub}>计时挑战 · 速度进阶</Text>
+
+          {/* 左换脚、右并脚；按钮里只有动作图标和名称 */}
+          <View style={styles.modes}>
+            <TouchableOpacity
+              style={[styles.mode, speedMode === 'alternate' ? styles.modeOn : styles.modeOff]}
+              activeOpacity={0.9}
+              onPress={() => setSpeedMode('alternate')}
+              accessibilityRole="button"
+              accessibilityState={{ selected: speedMode === 'alternate' }}
+              accessibilityLabel="换脚跳"
+            >
+              <AlternateIcon color={speedMode === 'alternate' ? '#2A5FAE' : 'rgba(255,255,255,.92)'} />
+              <Text style={[styles.modeText, speedMode === 'alternate' ? styles.modeTextOn : styles.modeTextOff]}>
+                换脚跳
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.mode, speedMode === 'together' ? styles.modeOn : styles.modeOff]}
+              activeOpacity={0.9}
+              onPress={() => setSpeedMode('together')}
+              accessibilityRole="button"
+              accessibilityState={{ selected: speedMode === 'together' }}
+              accessibilityLabel="并脚跳"
+            >
+              <TogetherIcon color={speedMode === 'together' ? '#2A5FAE' : 'rgba(255,255,255,.92)'} />
+              <Text style={[styles.modeText, speedMode === 'together' ? styles.modeTextOn : styles.modeTextOff]}>
+                并脚跳
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* 段位进度独立成行，不嵌进跳法按钮 */}
+          <View style={styles.speedFoot}>
+            <Text style={styles.progText}>{modeWord} {speedLv} / {total} 段</Text>
+            <View style={styles.dots}>
+              {Array.from({ length: total }, (_, i) => (
+                <View
+                  key={i}
+                  style={[
+                    styles.dot,
+                    i < speedLv ? styles.dotOn : i === speedLv ? styles.dotCur : null,
+                  ]}
+                />
+              ))}
+            </View>
+            <TouchableOpacity
+              style={styles.enter}
+              activeOpacity={0.86}
+              onPress={() => onSoon('速度段位地图即将上线')}
+              accessibilityRole="button"
+              accessibilityLabel="进入速度段位地图"
+            >
+              <Text style={styles.enterText}>进入地图</Text>
+              <Text style={styles.enterArrow}>→</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+
+      {/* ================= 更多板块 ================= */}
+      <TouchableOpacity
+        style={styles.more}
+        activeOpacity={0.88}
+        onPress={() => onSoon('更多知识板块正在整理')}
+        accessibilityRole="button"
+        accessibilityLabel="更多知识板块，持续扩展"
+      >
+        <Ionicons name="add" size={13} color={C.primary} />
+        <Text style={styles.moreText}>更多知识板块 · 持续扩展</Text>
+      </TouchableOpacity>
+
+      {/* ================= 问问我 ================= */}
       <TouchableOpacity
         style={styles.aiPill}
         activeOpacity={0.9}
         onPress={() => onSoon('运动问答即将上线')}
+        accessibilityRole="button"
+        accessibilityLabel="问问我，关于运动的任何问题"
       >
         <Ionicons name="sparkles-outline" size={19} color={C.white} />
         <View style={styles.aiText}>
@@ -122,113 +326,148 @@ function ContentScreen({ stats, onOpenMap, onSoon }: Props) {
         </View>
         <Text style={styles.aiGo}>→</Text>
       </TouchableOpacity>
-
-      {/* 底部预留：后续加新板块 / 新想法，先留出位置不让版式跳 */}
-      <View style={styles.future} />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg },
-  content: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 12 },
+  content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24 },
 
-  header: { paddingTop: 2, paddingBottom: 16 },
+  header: { paddingTop: 2, paddingBottom: 12 },
   cap: { fontSize: 9.5, letterSpacing: 2.4, color: C.primary, fontWeight: '800' },
   title: {
     fontSize: 28, lineHeight: 34, marginTop: 6, marginBottom: 5,
     color: C.text, fontWeight: '800', letterSpacing: -0.4,
   },
-  sub: { fontSize: 11.5, color: C.gray },
+  sub: { fontSize: 11.5, lineHeight: 16, color: C.gray },
 
-  // 阴影和裁切必须分两层：overflow:hidden 会把阴影一起裁掉
-  // 不能再用 elevation：安卓的 elevation 阴影是「有方向的硬阴影」（光从左上打，落在右下），
-  // shadowRadius / shadowOpacity 在安卓又是无效的，于是白底上右边和下边会压出一圈发黑的边。
-  // boxShadow 是新架构的真模糊阴影，两端一致，颜色也能自己定。
-  heroWrap: {
+  // 阴影和裁切分两层：overflow:hidden 会把阴影一起裁掉。
+  // 不用 elevation：安卓的 elevation 是有方向的硬阴影，白底上右/下会压出黑边。
+  cardShadow: {
     borderRadius: 26,
     backgroundColor: '#1E539C',
-    boxShadow: '0 10px 26px rgba(30, 75, 150, 0.24)',
+    boxShadow: '0 9px 22px rgba(30, 75, 150, 0.20)',
   },
-  hero: {
-    minHeight: 300,
+  cardGap: { marginTop: 24 },
+  card: {
+    height: 200,
     borderRadius: 26,
-    paddingHorizontal: 22,
-    paddingTop: 20,
-    paddingBottom: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 14,
     overflow: 'hidden',
     backgroundColor: '#1E539C',
   },
-  // 比卡片四边各多出 1px：SVG 量到的尺寸偶尔比卡片小半个像素，
-  // 卡片自己的深蓝底就会沿着右边和下边露出来，被当成「黑边」
-  heroGrad: { position: 'absolute', left: -1, right: -1, top: -1, bottom: -1 },
+  // 比卡片四边各多出 1px：SVG 量到的尺寸偶尔比卡片小半个像素，深蓝底会沿边露出来
+  grad: { position: 'absolute', left: -1, right: -1, top: -1, bottom: -1 },
+
+  ring: { position: 'absolute', borderRadius: 999 },
   ringBig: {
-    position: 'absolute', width: 220, height: 220, borderRadius: 110,
-    borderWidth: 28, borderColor: 'rgba(255,255,255,0.08)',
-    right: -72, top: -64,
+    width: 176, height: 176, borderWidth: 22,
+    borderColor: 'rgba(255,255,255,.06)', right: -58, top: -54,
   },
   ringSmall: {
-    position: 'absolute', width: 150, height: 150, borderRadius: 75,
-    borderWidth: 18, borderColor: 'rgba(255,255,255,0.12)',
-    right: -26, bottom: -58,
+    width: 120, height: 120, borderWidth: 14,
+    borderColor: 'rgba(255,255,255,.09)', right: -20, bottom: -46,
   },
 
-  heroTop: { flexDirection: 'row', alignItems: 'center' },
-  eyebrow: { fontSize: 10, letterSpacing: 2.2, color: 'rgba(255,255,255,0.9)', fontWeight: '800' },
-  noPill: {
+  cardTop: { flexDirection: 'row', alignItems: 'center', height: 24 },
+  iconBox: {
+    width: 24, height: 24, borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,.14)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,.14)',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  badgeText: {
+    marginLeft: 8, fontSize: 9.5, lineHeight: 13, letterSpacing: 1.5,
+    fontWeight: '800', color: 'rgba(255,255,255,.94)',
+  },
+  pill: {
     marginLeft: 'auto',
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)',
-    borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4,
+    borderWidth: 1, borderColor: 'rgba(255,255,255,.38)',
+    borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3,
   },
-  noText: { fontSize: 10.5, color: 'rgba(255,255,255,0.92)', fontWeight: '800' },
+  pillText: { fontSize: 10, lineHeight: 13, fontWeight: '800', color: 'rgba(255,255,255,.94)' },
 
-  heroTitle: {
-    fontSize: 28, lineHeight: 34, color: C.white, fontWeight: '800',
-    letterSpacing: -0.4, marginTop: 22,
+  cardTitle: {
+    fontSize: 24, lineHeight: 29, marginTop: 7,
+    color: C.white, fontWeight: '800', letterSpacing: -0.4,
   },
-  heroSub: { fontSize: 12, color: 'rgba(255,255,255,0.92)', marginTop: 8 },
-  heroIntro: {
-    fontSize: 11.5, lineHeight: 19, color: 'rgba(255,255,255,0.86)',
-    marginTop: 12, maxWidth: '94%',
-  },
+  cardSub: { fontSize: 11.5, lineHeight: 15, color: 'rgba(255,255,255,.88)', marginTop: 3 },
 
-  ladder: { flexDirection: 'row', alignItems: 'flex-end', gap: 9, marginTop: 16 },
+  // 阶梯：9 根竖条等距铺满整行，高度递增表示难度往上走
+  ladder: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, marginTop: 16 },
   ladderCap: {
-    fontSize: 9, color: 'rgba(255,255,255,0.72)', fontWeight: '700', paddingBottom: 3,
+    fontSize: 8.5, lineHeight: 11, fontWeight: '700',
+    color: 'rgba(255,255,255,.58)', paddingBottom: 2,
   },
-  bars: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, height: 26 },
-  bar: { width: 17, borderRadius: 5, backgroundColor: 'rgba(255,255,255,0.32)' },
+  bars: {
+    flex: 1, height: 26, flexDirection: 'row',
+    alignItems: 'flex-end', justifyContent: 'space-between',
+  },
+  bar: { width: 17, borderRadius: 5, backgroundColor: 'rgba(255,255,255,.28)' },
   barOn: { backgroundColor: C.white },
-  barCur: { backgroundColor: 'rgba(255,255,255,0.72)' },
+  barCur: { backgroundColor: 'rgba(255,255,255,.72)' },
 
-  heroBottom: {
-    flexDirection: 'row', alignItems: 'center', marginTop: 'auto',
-    paddingTop: 16, gap: 10,
+  cardFoot: { flexDirection: 'row', alignItems: 'center', marginTop: 18, height: 26 },
+  footNote: {
+    flexShrink: 1, marginRight: 10,
+    fontSize: 9.5, lineHeight: 13, fontWeight: '600', color: 'rgba(255,255,255,.74)',
   },
-  tags: { flexDirection: 'row', gap: 6, flexShrink: 1 },
-  tag: {
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.34)',
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5,
+  enter: {
+    marginLeft: 'auto',
+    backgroundColor: C.white, borderRadius: 999,
+    paddingHorizontal: 12, paddingVertical: 7,
+    flexDirection: 'row', alignItems: 'center', gap: 4,
   },
-  tagText: { fontSize: 9.5, color: C.white, fontWeight: '600' },
-  enterBtn: {
-    marginLeft: 'auto', backgroundColor: C.white,
-    borderRadius: 999, paddingHorizontal: 13, paddingVertical: 8,
+  enterText: { fontSize: 10, lineHeight: 12, fontWeight: '800', color: '#2F6FD0' },
+  enterArrow: { fontSize: 10, lineHeight: 12, fontWeight: '400', color: '#2F6FD0' },
+
+  modes: { flexDirection: 'row', gap: 10, marginTop: 6 },
+  mode: {
+    flex: 1, height: 46, borderRadius: 18,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
   },
-  enterText: { fontSize: 10.5, color: '#2F6FD0', fontWeight: '800' },
+  modeOn: {
+    backgroundColor: C.white,
+    boxShadow: '0 4px 10px rgba(9, 33, 70, 0.14)',
+  },
+  modeOff: {
+    backgroundColor: 'rgba(255,255,255,.10)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,.24)',
+  },
+  modeText: { fontSize: 12.5, lineHeight: 17, fontWeight: '700' },
+  modeTextOn: { color: '#2A5FAE' },
+  modeTextOff: { color: 'rgba(255,255,255,.92)' },
+
+  speedFoot: { flexDirection: 'row', alignItems: 'center', marginTop: 10, height: 26 },
+  progText: {
+    fontSize: 9.5, lineHeight: 13, fontWeight: '600',
+    color: 'rgba(255,255,255,.84)',
+  },
+  dots: { flexDirection: 'row', alignItems: 'center', gap: 3, marginLeft: 8 },
+  dot: { width: 9, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,.24)' },
+  dotCur: { backgroundColor: 'rgba(255,255,255,.50)' },
+  dotOn: { backgroundColor: C.white },
+
+  more: {
+    marginTop: 24, height: 44, borderRadius: 22,
+    borderWidth: 1, borderStyle: 'dashed', borderColor: '#C9D6EA',
+    backgroundColor: C.white,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+  },
+  moreText: { fontSize: 10.5, lineHeight: 14, fontWeight: '700', color: C.primary },
 
   aiPill: {
-    marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: '#2F6FD0', borderRadius: 999,
-    paddingHorizontal: 18, paddingVertical: 13,
+    marginTop: 24, height: 52, borderRadius: 26,
+    flexDirection: 'row', alignItems: 'center', gap: 11,
+    backgroundColor: '#2F6FD0', paddingHorizontal: 17,
+    boxShadow: '0 7px 18px rgba(47, 111, 208, 0.20)',
   },
   aiText: { flex: 1 },
-  aiTitle: { fontSize: 13, color: C.white, fontWeight: '700' },
-  aiSub: { fontSize: 10, color: 'rgba(255,255,255,0.82)', marginTop: 2 },
-  aiGo: { fontSize: 18, color: C.white, fontWeight: '300' },
-
-  future: { height: 26 },
+  aiTitle: { fontSize: 12.5, lineHeight: 17, color: C.white, fontWeight: '700' },
+  aiSub: { fontSize: 9.5, lineHeight: 13, color: 'rgba(255,255,255,.82)', marginTop: 1 },
+  aiGo: { fontSize: 18, lineHeight: 22, color: C.white, fontWeight: '300' },
 });
 
 /** memo：常驻 tab 页，props（stats / onOpenMap / onSoon）都是稳定引用，父级重渲染时整页可以跳过 */
