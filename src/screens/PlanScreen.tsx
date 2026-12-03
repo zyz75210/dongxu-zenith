@@ -19,17 +19,19 @@ import {
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { C } from '../theme';
+import TimePickerSheet from '../components/TimePickerSheet';
 import {
-  DEFAULT_PLAN, PLAN_SPANS, PLAN_START, TARGET_MAX, TARGET_MIN, TARGET_STEP,
+  DEFAULT_PLAN_CONFIG, PLAN_SPANS, TARGET_MAX, TARGET_MIN, TARGET_STEP,
   estimateItemMinutes, estimateMinutes, isDefaultPlan, makePlanItem, planDateWord,
   planRange, planStartKey, planStartWord, planWeeklyStats, spellTarget,
-  type PlanDay, type PlanItem, type PlanSpan,
+  type PlanConfig, type PlanDay, type PlanItem, type PlanSpan,
 } from '../plan';
 
 type Props = {
-  plan: PlanDay[];
+  /** 整份配置：统一开始时间 + 7 天模板 */
+  config: PlanConfig;
   /** 任何编辑都立刻回传（App 层负责落盘）；不做本地草稿，免得两处状态打架 */
-  onChange: (days: PlanDay[]) => void;
+  onChange: (config: PlanConfig) => void;
   /** 排到日历。返回条数，页面用它做一句反馈 */
   onArrange: (span: PlanSpan) => { added: number; skipped: number };
   /**
@@ -52,11 +54,11 @@ type Editing = { day: number; item: number } | null;
  *
  * 按训练天数取，同一份模板配同一句，不会每次进页面都换一句。
  */
-const CUSTOM_SUBS: [string, string][] = [
-  ['这是你自己排的节奏', '按它走，比照抄模板更适合你'],
-  ['计划是你自己定的', '什么时候练、练多少，都听你的'],
-  ['已经有自己的安排了', '接下来就按这份走，随时还能再调'],
-  ['这份是你亲手调的', '不用再找标准答案，你的就是标准'],
+const CUSTOM_SUBS: string[] = [
+  '这是你自己排的节奏，按它走就好',
+  '计划是你自己定的，练多少听你的',
+  '已经有自己的安排了，随时能再调',
+  '这份是你亲手调的，你的就是标准',
 ];
 
 /** AI 定制入口的渐变：和知识库两张主卡同一套深蓝，不引新色相 */
@@ -85,17 +87,22 @@ const SETS_MAX = 20;
 const REST_MAX = 300;
 const REST_STEP = 15;
 
-function PlanScreen({ plan, onChange, onArrange, onCustomize, onBack }: Props) {
+function PlanScreen({ config, onChange, onArrange, onCustomize, onBack }: Props) {
+  /* 页面里绝大多数逻辑只关心 7 天模板，起个别名，改动面小也更好读 */
+  const plan = config.days;
   const [editing, setEditing] = useState<Editing>(null);
+  /** 训练开始时间选择器 */
+  const [timeOpen, setTimeOpen] = useState(false);
   const [span, setSpan] = useState<PlanSpan>('week');
 
   const week = useMemo(() => planWeeklyStats(plan), [plan]);
-  /** 一字未改的默认模板：决定标签叫「基础规划」还是「我的规划」 */
-  const isDefault = useMemo(() => isDefaultPlan(plan), [plan]);
+  /** 一字未改的默认配置：决定标签叫「基础规划」还是「我的规划」 */
+  const isDefault = useMemo(() => isDefaultPlan(config), [config]);
   /* 自定义后小字换成鼓励；按训练天数取句，同一份模板永远是同一句 */
   const customSub = CUSTOM_SUBS[week.trainDays % CUSTOM_SUBS.length];
-  const sub1 = isDefault ? `每周约 ${week.minutes} 分钟 · ${week.jumps} 个` : customSub[0];
-  const sub2 = isDefault ? `每天 ${PLAN_START} 开始` : customSub[1];
+  const sub1 = isDefault
+    ? `每周约 ${week.minutes} 分钟 · ${week.jumps} 个`
+    : customSub;
 
   const customize = useCallback(() => {
     if (onCustomize) {
@@ -119,25 +126,34 @@ function PlanScreen({ plan, onChange, onArrange, onCustomize, onBack }: Props) {
         {
           text: '恢复',
           style: 'destructive',
-          onPress: () => onChange(DEFAULT_PLAN.map((d) => ({
-            ...d,
-            items: d.items.map((it) => ({ ...it })),
-          }))),
+          onPress: () => onChange({
+            start: DEFAULT_PLAN_CONFIG.start,
+            days: DEFAULT_PLAN_CONFIG.days.map((d) => ({
+              ...d,
+              items: d.items.map((it) => ({ ...it })),
+            })),
+          }),
         },
       ],
     );
   }, [onChange]);
   const spanMeta = PLAN_SPANS.find((s) => s.key === span) ?? PLAN_SPANS[0];
-  // 已过 19:30 就顺延到明天，和 App 里实际排程的起点用同一个判断
-  const startWord = planStartWord();
-  const range = useMemo(() => planRange(planStartKey(), span), [span]);
+  // 已过设定时间就顺延到明天，和 App 里实际排程的起点用同一个判断
+  const startWord = planStartWord(config.start);
+  const range = useMemo(
+    () => planRange(planStartKey(config.start), span),
+    [config.start, span],
+  );
   /* 这批里会有多少个训练日：7 天一循环，按整周数乘一下就行 */
   const trainTimes = Math.round((week.trainDays / 7) * spanMeta.days);
 
   /** 改一整天：rest 切换、items 增删都走这里 */
   const patchDay = useCallback((idx: number, next: Partial<PlanDay>) => {
-    onChange(plan.map((d, i) => (i === idx ? { ...d, ...next } : d)));
-  }, [plan, onChange]);
+    onChange({
+      ...config,
+      days: plan.map((d, i) => (i === idx ? { ...d, ...next } : d)),
+    });
+  }, [config, plan, onChange]);
 
   const patchItem = useCallback((di: number, ii: number, next: Partial<PlanItem>) => {
     const day = plan[di];
@@ -234,7 +250,19 @@ function PlanScreen({ plan, onChange, onArrange, onCustomize, onBack }: Props) {
           <View style={styles.weekMid}>
             <Text style={styles.weekNum}>{week.trainDays} 练 {7 - week.trainDays} 休</Text>
             <Text style={styles.weekNote} numberOfLines={1}>{sub1}</Text>
-            <Text style={styles.weekNote} numberOfLines={1}>{sub2}</Text>
+
+            {/* 训练开始时间：整套规划共用一个，点开就是新建日程那套滚轮 */}
+            <TouchableOpacity
+              style={styles.timeChip}
+              activeOpacity={0.7}
+              onPress={() => setTimeOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel={`训练开始时间 ${config.start}，点击修改`}
+            >
+              <Ionicons name="time-outline" size={11} color="#2F6FD0" />
+              <Text style={styles.timeText}>{config.start} 开始</Text>
+              <Ionicons name="chevron-down" size={10} color="#8FA6C8" />
+            </TouchableOpacity>
           </View>
 
           <TouchableOpacity
@@ -364,6 +392,20 @@ function PlanScreen({ plan, onChange, onArrange, onCustomize, onBack }: Props) {
 
         <Text style={styles.tipText}>按我的水平定制 · 正在调研，随后开放</Text>
       </View>
+
+      {/* 训练开始时间：复用新建日程那个滚轮，手感和别处一致 */}
+      <TimePickerSheet
+        visible={timeOpen}
+        title="训练开始时间"
+        hour={Number(config.start.split(':')[0]) || 19}
+        minute={Number(config.start.split(':')[1]) || 30}
+        onClose={() => setTimeOpen(false)}
+        onConfirm={(h, m) => {
+          setTimeOpen(false);
+          const pad = (v: number) => (v < 10 ? `0${v}` : `${v}`);
+          onChange({ ...config, start: `${pad(h)}:${pad(m)}` });
+        }}
+      />
 
       {/* ============ 单项编辑 ============ */}
       <Modal
@@ -537,6 +579,17 @@ const styles = StyleSheet.create({
   weekMid: { flex: 1, minWidth: 0 },
   weekNum: { fontSize: 16, fontWeight: '800', color: '#173F80', letterSpacing: -0.2 },
   weekNote: { fontSize: 9.5, color: C.sub, marginTop: 2, lineHeight: 13 },
+  /* 时间胶囊：白底压在同色系的浅蓝卡上，点它改整套规划的开始时间 */
+  timeChip: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row', alignItems: 'center', gap: 3,
+    height: 22, paddingHorizontal: 8, borderRadius: 11,
+    backgroundColor: '#FFFFFF', marginTop: 5,
+  },
+  timeText: {
+    fontSize: 9.5, fontWeight: '700', color: '#2F6FD0',
+    fontVariant: ['tabular-nums'],
+  },
 
   dayCard: {
     borderRadius: 18, backgroundColor: '#FFFFFF',

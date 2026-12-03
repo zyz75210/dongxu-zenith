@@ -58,8 +58,8 @@ import {
 } from './src/content/gradeProgress';
 import type { SpeedMode } from './src/content/speedGrades';
 import {
-  DEFAULT_PLAN, loadPlan, planStartKey, planToSchedules, savePlan,
-  type PlanDay, type PlanSpan,
+  DEFAULT_PLAN_CONFIG, loadPlan, planStartKey, planToSchedules, savePlan,
+  type PlanConfig, type PlanSpan,
 } from './src/plan';
 
 // 尚未开发的功能页配置（训练 / 内容 / 积累都已经是真实页面，只剩「星球」还走这个占位模板）
@@ -125,7 +125,7 @@ export default function App() {
    * 日程是「已经排到某一天的事」。用户在规划页把周二改成休息，
    * 不该回头把上周已经排好的周二训练也改掉。
    */
-  const [plan, setPlan] = useState<PlanDay[]>(DEFAULT_PLAN);
+  const [plan, setPlan] = useState<PlanConfig>(DEFAULT_PLAN_CONFIG);
   /** 写盘防抖：连续点步进器时合并成一次，别每个「+」都写一次盘 */
   const planSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const planRef = useRef(plan);
@@ -1234,12 +1234,12 @@ export default function App() {
    * 规划模板编辑：内存立刻更新，写盘防抖 300ms。
    * 不做「保存」按钮 —— 用户离开页面时不该还需要记得按什么。
    */
-  const updatePlan = useCallback((days: PlanDay[]) => {
-    setPlan(days);
+  const updatePlan = useCallback((config: PlanConfig) => {
+    setPlan(config);
     if (planSaveTimer.current !== null) clearTimeout(planSaveTimer.current);
     planSaveTimer.current = setTimeout(() => {
       planSaveTimer.current = null;
-      void savePlan(days);
+      void savePlan(config);
     }, 300);
   }, []);
 
@@ -1253,8 +1253,8 @@ export default function App() {
    * 静默盖掉比少排一天糟糕得多。跳过几条会在提示里说清楚。
    */
   const arrangePlan = useCallback((span: PlanSpan) => {
-    // 已过 19:30 就顺延到明天，否则第一条一生成就是「已过时」
-    const startKey = planStartKey();
+    // 已过设定的开始时间就顺延到明天，否则第一条一生成就是「已过时」
+    const startKey = planStartKey(planRef.current.start);
     const drafts = planToSchedules(planRef.current, startKey, span);
 
     // 按日期建索引，避免每一条草稿都扫一遍全表
@@ -1548,7 +1548,7 @@ export default function App() {
             bottomInset={bottomInset}
           >
             <PlanScreen
-              plan={plan}
+              config={plan}
               onChange={updatePlan}
               onArrange={arrangePlan}
               onBack={goBack}

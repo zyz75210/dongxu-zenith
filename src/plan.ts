@@ -51,6 +51,20 @@ export type PlanDay = {
 };
 
 /**
+ * 一份完整的规划 = 统一的开始时间 + 7 天模板。
+ *
+ * 时间为什么是「整份一个」而不是每天一个：
+ * 大部分人练跳绳的时间是被生活钉死的（下班后、晚饭前），
+ * 每天单独设时间的结果通常是一周七个一样的时间，外加七次操作。
+ * 真有人需要错开，把某天改成休息日、再自己加一条日程就行。
+ */
+export type PlanConfig = {
+  /** 训练开始时间 HH:mm，休息日沿用同一个起点只为占位 */
+  start: string;
+  days: PlanDay[];
+};
+
+/**
  * 默认模板：D1 练 / D2 休 / D3 练 / D4 休 / D5 练 / D6 练 / D7 休。
  *
  * 强度走向：30 秒 × 6（先把动作做对）→ 1 分钟 × 3（拉长单组）→
@@ -95,8 +109,17 @@ export const DEFAULT_PLAN: PlanDay[] = [
   { day: 7, rest: true, items: [] },
 ];
 
-/** 排程统一时间：晚饭后一小时，练完洗澡睡觉，是最不容易被加班吃掉的一段 */
-export const PLAN_START = '19:30';
+/**
+ * 默认开始时间：晚饭后一小时。
+ * 练完洗澡睡觉，是上班族最不容易被加班吃掉的一段；也是「今天已经过点了」顺延明天的判定基准。
+ */
+export const DEFAULT_PLAN_START = '19:30';
+
+/** 默认配置：默认时间 + 默认 7 天模板 */
+export const DEFAULT_PLAN_CONFIG: PlanConfig = {
+  start: DEFAULT_PLAN_START,
+  days: DEFAULT_PLAN,
+};
 /** 热身 + 拉伸，每次都算进去，不然「20 分钟」会变成「到点还没热身完」 */
 const WARM_UP_MIN = 5;
 /** 定数跳的估算速度（个/秒）：约 100 个/分钟，取新手偏慢的值 */
@@ -184,16 +207,22 @@ function addDays(key: string, n: number): string {
  * 用户排完看到一条红字会以为排错了 —— 这种情况顺延到明天。
  * 规划页和 App 用的是同一个函数，页面上的「从今天/明天起」不会和实际排出来的对不上。
  */
-export function planStartKey(now: Date = new Date()): string {
+export function planStartKey(
+  start: string = DEFAULT_PLAN_START,
+  now: Date = new Date(),
+): string {
   const today = dateKeyOf(now);
-  return now.getHours() * 60 + now.getMinutes() >= timeToMinutes(PLAN_START)
+  return now.getHours() * 60 + now.getMinutes() >= timeToMinutes(start)
     ? addDays(today, 1)
     : today;
 }
 
 /** 起点是今天还是明天：只给文案用 */
-export function planStartWord(now: Date = new Date()): '今天' | '明天' {
-  return planStartKey(now) === dateKeyOf(now) ? '今天' : '明天';
+export function planStartWord(
+  start: string = DEFAULT_PLAN_START,
+  now: Date = new Date(),
+): '今天' | '明天' {
+  return planStartKey(start, now) === dateKeyOf(now) ? '今天' : '明天';
 }
 
 /** 这批会覆盖的日期区间：页面上先告诉用户「排到哪天」，再让他按按钮 */
@@ -220,18 +249,18 @@ export function planDateWord(key: string): string {
  * 「今天该歇」和「今天什么都没排」对用户是两件事。
  */
 export function planToSchedules(
-  days: PlanDay[],
+  config: PlanConfig,
   startKey: string,
   span: PlanSpan,
 ): Omit<Schedule, 'id'>[] {
   const total = PLAN_SPANS.find((s) => s.key === span)?.days ?? 7;
-  const cycle = days.length > 0 ? days : DEFAULT_PLAN;
+  const cycle = config.days.length > 0 ? config.days : DEFAULT_PLAN;
   const out: Omit<Schedule, 'id'>[] = [];
 
   for (let i = 0; i < total; i += 1) {
     const date = addDays(startKey, i);
     const day = cycle[i % cycle.length];
-    const start = PLAN_START;
+    const start = config.start || DEFAULT_PLAN_START;
     const end = addMinutes(start, estimateMinutes(day));
 
     if (day.rest || day.items.length === 0) {
@@ -272,20 +301,40 @@ export function planToSchedules(
   return out;
 }
 
-/** 读模板。没存过 / 读坏了都回默认 —— 规划页永远有内容可看 */
-export async function loadPlan(): Promise<PlanDay[]> {
+/** 读配置。没存过 / 读坏了都回默认 —— 规划页永远有内容可看 */
+export async function loadPlan(): Promise<PlanConfig> {
   try {
     const raw = await AsyncStorage.getItem(PLAN_KEY);
-    if (!raw) return DEFAULT_PLAN;
-    return parsePlan(JSON.parse(raw)) ?? DEFAULT_PLAN;
+    if (!raw) return DEFAULT_PLAN_CONFIG;
+    const parsed: unknown = JSON.parse(raw);
+
+    /*
+     * 兼容第一版：那时候存的是纯数组（没有开始时间）。
+     * 读出来补上默认 19:30，用户已经调好的模板不用重排。
+     */
+    if (Array.isArray(parsed)) {
+      const days = parsePlan(parsed);
+      return days ? { start: DEFAULT_PLAN_START, days } : DEFAULT_PLAN_CONFIG;
+    }
+
+    if (!parsed || typeof parsed !== 'object') return DEFAULT_PLAN_CONFIG;
+    const obj = parsed as Record<string, unknown>;
+    const days = parsePlan(obj.days);
+    if (!days) return DEFAULT_PLAN_CONFIG;
+    return {
+      start: typeof obj.start === 'string' && /^\d{2}:\d{2}$/.test(obj.start)
+        ? obj.start
+        : DEFAULT_PLAN_START,
+      days,
+    };
   } catch {
-    return DEFAULT_PLAN;
+    return DEFAULT_PLAN_CONFIG;
   }
 }
 
-export async function savePlan(days: PlanDay[]): Promise<void> {
+export async function savePlan(config: PlanConfig): Promise<void> {
   try {
-    await AsyncStorage.setItem(PLAN_KEY, JSON.stringify(days));
+    await AsyncStorage.setItem(PLAN_KEY, JSON.stringify(config));
   } catch {
     // 写失败不抛：内存里的编辑结果还在，用户可以继续用，下次改再试
   }
@@ -334,7 +383,8 @@ function parsePlan(v: unknown): PlanDay[] | null {
 }
 
 /** 新建一项的默认值：定时 1 分钟 × 3 组 / 定数 50 个 × 2 组 */
-export function makePlanItem(mode: 'timer' | 'count'): PlanItem {  return mode === 'timer'
+export function makePlanItem(mode: 'timer' | 'count'): PlanItem {
+  return mode === 'timer'
     ? { id: `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, ropeMode: 'timer', target: 60, sets: 3, restSec: 30 }
     : { id: `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, ropeMode: 'count', target: 50, sets: 2, restSec: 30 };
 }
@@ -357,7 +407,10 @@ function samePlanItem(a: PlanItem, b: PlanItem): boolean {
  * 用逐项比对而不是「改过一次就打标记」：用户改完又改回去，
  * 标签应该自己变回「基础规划」，而不是永远挂着「我的」。
  */
-export function isDefaultPlan(days: PlanDay[]): boolean {
+export function isDefaultPlan(config: PlanConfig): boolean {
+  // 时间改过也算「我的」：整份配置都不是原装的了
+  if (config.start !== DEFAULT_PLAN_START) return false;
+  const days = config.days;
   if (days.length !== DEFAULT_PLAN.length) return false;
   return days.every((d, i) => {
     const def = DEFAULT_PLAN[i];
