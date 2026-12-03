@@ -3,7 +3,7 @@ import {
   ScrollView, StyleSheet, Text, TouchableOpacity, View,
 } from 'react-native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import HeaderCircle from '../components/HeaderCircle';
 import { C } from '../theme';
 import { pinSummary, weekExecution, weekSummary } from '../growth';
@@ -70,6 +70,12 @@ type Widget = {
   today?: string;
   streak?: string;
   bars?: number[];
+  /**
+   * 本周执行专用：环状完成率 0-100。
+   * 有值就切到「左边文字 + 右边环」的布局，环内文字由 ringText 给。
+   */
+  ring?: number;
+  ringText?: string;
 };
 
 /**
@@ -113,6 +119,7 @@ const WIDGETS: Widget[] = [
     unit: '%',
     meta: '本周还没排计划',
     pct: 0,
+    ring: 0,
   },
   {
     id: 'time',
@@ -206,7 +213,10 @@ function GrowthScreen({ totals, workouts, schedules, trainedDays, onSoon }: Prop
           meta: exec.hasPlan
             ? `本周练了 ${exec.activeDays} 天`
             : '排上计划就能看到执行率',
-          pct: exec.rate,
+          // 进度条让位给环，避免同一个比例画两遍
+          pct: 0,
+          ring: exec.hasPlan ? exec.rate : 0,
+          ringText: exec.hasPlan ? `${exec.doneSets}/${exec.totalSets}` : undefined,
         };
       }
       return w;
@@ -276,14 +286,13 @@ function GrowthScreen({ totals, workouts, schedules, trainedDays, onSoon }: Prop
               <View style={styles.pinIco}>
                 <MaterialCommunityIcons name="run" size={19} color="#FFFFFF" />
               </View>
-              <View style={styles.pinHeadText}>
-                <Text style={styles.pinCap}>累计跳绳 · 全部记录</Text>
-                <Text style={styles.pinName}>我的运动</Text>
-              </View>
+              <Text style={styles.pinName}>我的运动</Text>
             </View>
 
-            {/* 主数字：累计跳绳次数，全页最醒目的一个数（说明已在上面那行小字里） */}
+            {/* 主数字：累计跳绳次数。「累计跳绳」做标签贴在数字左侧，
+                标题行只留「我的运动」，两行各说一件事，不再挤在一行里 */}
             <View style={styles.heroRow}>
+              <Text style={styles.heroTag}>累计跳绳</Text>
               <Text style={styles.heroNum} numberOfLines={1} adjustsFontSizeToFit>
                 {pin.totalJumps}
               </Text>
@@ -404,6 +413,23 @@ function CardBody({ w }: { w: Widget }) {
     );
   }
 
+  // 本周执行：左边文字，右边环状完成率
+  if (w.ring !== undefined) {
+    return (
+      <View style={styles.execBd}>
+        <View style={styles.execLeft}>
+          <CardHead w={w} />
+          <View style={styles.execNum}>
+            <Text style={styles.wn}>{w.num}</Text>
+            {w.unit ? <Text style={styles.wu}>{w.unit}</Text> : null}
+          </View>
+          {w.meta ? <Text style={styles.meta} numberOfLines={1}>{w.meta}</Text> : null}
+        </View>
+        <ExecRing pct={w.ring} text={w.ringText} />
+      </View>
+    );
+  }
+
   // 通栏：图标 + 名字 + 大数字 + 说明 / 进度条
   if (w.size === 'wide') {
     return (
@@ -437,6 +463,51 @@ function CardBody({ w }: { w: Widget }) {
         ))}
       </View>
     </>
+  );
+}
+
+/**
+ * 卡片里的小环状进度：和报告页那个大环同一套画法（底环 + 圆头进度弧，
+ * 从 12 点开始顺时针），只是缩小到 60px，塞进 150 高的卡片右上角。
+ *
+ * 环内放「完成组数 / 计划组数」而不是再写一遍百分比 ——
+ * 左边大数字已经是百分比，环里重复同一个数等于白占一块地方。
+ */
+const RING_SIZE = 60;
+const RING_STROKE = 6;
+const RING_R = (RING_SIZE - RING_STROKE) / 2;
+const RING_CIRC = 2 * Math.PI * RING_R;
+
+function ExecRing({ pct, text }: { pct: number; text?: string }) {
+  // 夹紧到 0-100：数据异常时环也不会画过头
+  const safe = Math.max(0, Math.min(100, pct));
+  const dash = (RING_CIRC * safe) / 100;
+
+  return (
+    <View style={styles.execRing}>
+      <Svg width={RING_SIZE} height={RING_SIZE}>
+        <Circle
+          cx={RING_SIZE / 2} cy={RING_SIZE / 2} r={RING_R}
+          stroke="#E8F0FC" strokeWidth={RING_STROKE} fill="none"
+        />
+        {safe > 0 && (
+          <Circle
+            cx={RING_SIZE / 2} cy={RING_SIZE / 2} r={RING_R}
+            stroke={safe >= 100 ? C.done : C.primary}
+            strokeWidth={RING_STROKE}
+            strokeDasharray={`${dash} ${RING_CIRC - dash}`}
+            strokeLinecap="round"
+            fill="none"
+            transform={`rotate(-90 ${RING_SIZE / 2} ${RING_SIZE / 2})`}
+          />
+        )}
+      </Svg>
+      {text ? (
+        <View pointerEvents="none" style={styles.execRingCenter}>
+          <Text style={styles.execRingText}>{text}</Text>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -515,23 +586,27 @@ const styles = StyleSheet.create({
   },
 
   pinTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  pinHeadText: { flex: 1 },
   pinIco: {
     width: 34, height: 34, borderRadius: 11,
     backgroundColor: 'rgba(255,255,255,0.18)',
     alignItems: 'center', justifyContent: 'center',
   },
-  pinCap: { fontSize: 8, letterSpacing: 1.4, color: 'rgba(255,255,255,0.78)', fontWeight: '800' },
-  pinName: { fontSize: 15, color: '#FFFFFF', fontWeight: '800', letterSpacing: 0.3, marginTop: 2 },
+  // 标题行只留「我的运动」：说明文字已经挪到主数字左边，这里不需要第二行了
+  pinName: { fontSize: 18, color: '#FFFFFF', fontWeight: '800', letterSpacing: 0.4 },
 
   /* 主数字：累计跳绳次数 */
   heroRow: {
     flexDirection: 'row', alignItems: 'flex-end',
-    marginTop: 6,
+    marginTop: 7,
   },
   heroNum: {
     fontSize: 36, lineHeight: 42, color: '#FFFFFF', fontWeight: '800',
     letterSpacing: -1.2, fontVariant: ['tabular-nums'], flexShrink: 1,
+  },
+  // 「累计跳绳」贴在数字左边，和数字底部同一条线，不额外占一行
+  heroTag: {
+    fontSize: 11, color: 'rgba(255,255,255,0.74)', fontWeight: '600',
+    marginRight: 7, marginBottom: 8,
   },
   heroUnit: {
     fontSize: 12, color: 'rgba(255,255,255,0.9)',
@@ -630,6 +705,21 @@ const styles = StyleSheet.create({
   wideNum: { flexDirection: 'row', alignItems: 'flex-end', gap: 5, marginTop: 'auto' },
   wn: { fontSize: 24, color: '#173F80', fontWeight: '800' },
   wu: { fontSize: 11, color: '#87A3C8', fontWeight: '600', marginBottom: 3 },
+
+  /* 本周执行：左文字 / 右环 */
+  execBd: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 8 },
+  execLeft: { flex: 1, alignSelf: 'stretch', justifyContent: 'space-between' },
+  // 不用 wideNum 的 marginTop:auto —— 这一列靠 space-between 分配，自动外边距会打架
+  execNum: { flexDirection: 'row', alignItems: 'flex-end', gap: 5 },
+  execRing: { width: RING_SIZE, height: RING_SIZE, alignItems: 'center', justifyContent: 'center' },
+  execRingCenter: {
+    position: 'absolute', top: 0, right: 0, bottom: 0, left: 0,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  execRingText: {
+    fontSize: 10.5, fontWeight: '700', color: '#173F80',
+    fontVariant: ['tabular-nums'],
+  },
 
   meta: { fontSize: 10, color: '#87A3C8', marginTop: 7 },
   bar: {
