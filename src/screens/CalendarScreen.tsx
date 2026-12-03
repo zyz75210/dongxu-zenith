@@ -119,15 +119,15 @@ const GREETINGS = [
  * 引导句：把用户的注意力往右边引。
  *
  * 分两种，对应右侧两种真实动作：
- *   report → 「本月 X/Y ›」点进数据报告
+ *   report → 「本周 X/Y ›」点进数据报告
  *   add    → 「排一条 / 想安排运动就点我 / 点加号安排」点进新建
  * 只在右侧真的能点时才会拼进池子（见 leftView 里的 rightCta 判断）——
  * 往一个点不动的地方引，比不引更伤人。
  * 文案里不写「›」：副行本身不可点，加箭头会让人去点它。
  */
 const CTA_REPORT_SUBS = [
-  '右边能看当月报告',
-  '这个月的成绩，点右边看',
+  '右边能看这周的成绩',
+  '这周练得怎么样，点右边看',
 ];
 const CTA_ADD_SUBS = [
   '右边可以加一条',
@@ -230,7 +230,7 @@ const REST_MISS_SUBS = [
 ];
 /**
  * 是不是训练类。休息不算训练，统计口径要分开算：
- * 用户安排了休息日不代表「练了一次」，否则「本月训练 X/Y」会被休息撑虚。
+ * 用户安排了休息日不代表「练了一次」，否则「本周训练 X/Y」会被休息撑虚。
  */
 const isTraining = (s: Schedule) => s.type !== 'rest';
 // 网格行高与行数（最多 6 行，固定高度避免切换月份时跳动）
@@ -925,7 +925,7 @@ function CalendarScreen({
    * 右侧那个动作到底是什么，决定副行该怎么引导：
    *   report → 「本月 X/Y ›」进数据报告
    *   add    → 「排一条 / 想安排运动就点我 / 点加号安排」进新建
-   *   null   → 只是一行字（本月休息 N 天 / 那月是空的 / 还空着），点了没反应
+   *   null   → 只是一行字（本周休息 N 天 / 那周是空的 / 还空着），点了没反应
    * 顺序必须和下面 JSX 里右侧的渲染顺序一致，否则会引导到点不动的地方。
    */
   const rightCta = useMemo((): 'report' | 'add' | null => {
@@ -1958,7 +1958,7 @@ const styles = StyleSheet.create({
   },
   emptyCtaText: { fontSize: 13, color: C.white, fontWeight: '500' },
 
-  // 数据条：连续打卡 + 本月训练进度
+  // 数据条：连续打卡 + 本周训练进度
   // 高度 69 写死，左右中三块内容统一高 47 —— 47 + 上下各 11 = 69。
   // 三块都在 69 里垂直居中，所以：
   //   左边两行组合的顶到边框 11、底到边框 11（上下相等）；
@@ -2002,7 +2002,7 @@ const styles = StyleSheet.create({
     height: 47, justifyContent: 'center',
     alignItems: 'flex-end', marginLeft: 8,
   },
-  // 本月没排训练时的引导文案
+  // 本周没排训练时的引导文案
   statsEmpty: { fontSize: 13, color: C.primary, fontWeight: '500' },
   statsWeekRow: { flexDirection: 'row', alignItems: 'baseline' },
   statsWeekText: { fontSize: 12, color: C.sub },
