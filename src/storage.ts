@@ -90,6 +90,20 @@ function parseProfile(v: unknown): Profile | null {
 }
 
 /**
+ * 老数据里，规划排出来的日程标题一律是「跳绳训练」。
+ * 排一周之后历史 / 清单里全是同名，光看标题分不清哪天是哪条。
+ *
+ * 读盘时按日期补上前缀（`12.3跳绳训练`），和 planToSchedules 现在的写法一致。
+ * 幂等：已经有前缀的不会再改；只认这个精确标题，用户改成别的名字一律不动。
+ */
+function withDatedTitle(s: Schedule): Schedule {
+  if (s.title !== '跳绳训练') return s;
+  const [, m, d] = s.date.split('-').map(Number);
+  if (!m || !d) return s;
+  return { ...s, title: `${m}.${d}跳绳训练` };
+}
+
+/**
  * 启动时读一次。返回 null 表示「没有存过 / 读坏了」，调用方就用初始值。
  * 任何异常都吞掉——存储不可用不应该让 App 起不来。
  */
@@ -107,7 +121,9 @@ export async function loadPersistedData(): Promise<LoadedData | null> {
 
     const schedules = parsed.schedules
       .map(parseSchedule)
-      .filter((s): s is Schedule => s !== null);
+      .filter((s): s is Schedule => s !== null)
+      // 老标题补日期（只改内存，下一次保存自然落盘）
+      .map(withDatedTitle);
     const profile = parseProfile(parsed.profile) ?? initialProfile;
     return { schedules, profile };
   } catch {
