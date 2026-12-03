@@ -13,6 +13,11 @@ type Props = {
   schedules: Schedule[];
   /** 进入本页时为 true：用来把编辑态、展开态复位 */
   visible: boolean;
+  /**
+   * 累计运动天数：来自 totals，和日程记录分开存。
+   * 删日程不会让它变小 —— 只是"我运动过多少天"这件事的保险层。
+   */
+  activeDays: number;
   onBack: () => void;
   onOpenDetail: (item: Schedule) => void;
   onToggleComplete: (id: string) => void;
@@ -85,7 +90,7 @@ function Checkbox({
 }
 
 function HistoryScreen({
-  schedules, visible, onBack, onOpenDetail, onToggleComplete, onDeleteMany,
+  schedules, visible, activeDays, onBack, onOpenDetail, onToggleComplete, onDeleteMany,
 }: Props) {
   const todayKey = useMemo(() => dateKeyOf(new Date()), []);
 
@@ -298,6 +303,20 @@ function HistoryScreen({
         contentContainerStyle={[styles.scroll, editing && styles.scrollEditing]}
         showsVerticalScrollIndicator={false}
       >
+        {/*
+          累计运动天数：和日程不是一回事 —— 日程删了它也不减少。
+          编辑态隐藏，那一屏只关心"选中多少个要删"，别让统计抢注意力。
+        */}
+        {!editing && activeDays > 0 ? (
+          <View style={styles.daysLine}>
+            <Ionicons name="pulse-outline" size={12} color={C.primary} />
+            <Text style={styles.daysText}>
+              累计运动 <Text style={styles.daysNum}>{activeDays}</Text> 天
+            </Text>
+            <Text style={styles.daysHint}>删日程不影响</Text>
+          </View>
+        ) : null}
+
         {months.length === 0 ? (
           <View style={styles.empty}>
             <Ionicons name="time-outline" size={20} color={C.gray} />
@@ -492,6 +511,18 @@ const styles = StyleSheet.create({
   editGhost: { width: 26 },
 
   summary: { fontSize: 11, color: C.gray, marginBottom: 12, marginLeft: 4 },
+
+  /* 累计运动天数：一行小字，不占版面 */
+  daysLine: {
+    flexDirection: 'row', alignItems: 'center', gap: 5,
+    paddingLeft: 4, paddingRight: 4, paddingBottom: 10,
+  },
+  daysText: { fontSize: 11.5, color: C.sub },
+  daysNum: {
+    fontSize: 13.5, fontWeight: '700', color: C.primary,
+    fontVariant: ['tabular-nums'],
+  },
+  daysHint: { flex: 1, fontSize: 9.5, color: C.gray, textAlign: 'right' },
 
   monthBlock: { marginBottom: 10 },
   capsule: {

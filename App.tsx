@@ -44,7 +44,7 @@ import {
   loadWorkouts, saveWorkouts, type JumpMode, type Workout,
 } from './src/workout';
 import {
-  EMPTY_TOTALS, applyWorkout, loadTotals, rebuildTotals, saveTotals, type Totals,
+  EMPTY_TOTALS, applyWorkout, backfillTotals, loadTotals, rebuildTotals, saveTotals, type Totals,
 } from './src/totals';
 import ContentScreen from './src/screens/ContentScreen';
 import GrowthScreen from './src/screens/GrowthScreen';
@@ -798,7 +798,14 @@ export default function App() {
        */
       void loadTotals().then((t) => {
         if (t) {
-          setTotals(t);
+          /*
+           * 老版本存下的累计数据只有「总个数 + 两项最高」。
+           * 这里补一次累计时长 / 次数 / 运动天数，补完打上 v=2 就不再重算 ——
+           * 否则用户主动清零之后，下次启动又会被残留记录"算回来"。
+           */
+          const filled = backfillTotals(t, list);
+          setTotals(filled);
+          if (filled !== t) void saveTotals(filled);
           return;
         }
         const rebuilt = rebuildTotals(list);
@@ -882,8 +889,25 @@ export default function App() {
 
   /** 清零累计数据：只在成绩页编辑模式里，用户明确确认后才调 */
   const resetTotals = useCallback(() => {
+    // 注意用带 v 的空对象：清零后重启不能被记录回填救回来
     setTotals(EMPTY_TOTALS);
     void saveTotals(EMPTY_TOTALS);
+  }, []);
+
+  /**
+   * 手动修正累计数据（成绩页编辑模式里逐项改）。
+   *
+   * 只在用户自己点开某一项、输入数字并保存时才调 ——
+   * 这是给"记录删多了 / 换了手机补录"留的口子，不是自动统计的一部分。
+   */
+  const editTotals = useCallback((
+    patch: Partial<Pick<Totals, 'totalDuration' | 'totalSessions' | 'activeDays'>>,
+  ) => {
+    setTotals((prev) => {
+      const next: Totals = { ...prev, ...patch };
+      void saveTotals(next);
+      return next;
+    });
   }, []);
 
   const openWorkouts = useCallback(() => {
@@ -1355,6 +1379,7 @@ export default function App() {
               onOpenDetail={openHistoryDetail}
               onToggleComplete={toggleComplete}
               onDeleteMany={deleteSchedules}
+              activeDays={totals.activeDays}
             />
           </SlideScreen>
 
@@ -1434,6 +1459,7 @@ export default function App() {
               onDeleteMany={deleteWorkouts}
               totals={totals}
               onResetTotals={resetTotals}
+              onEditTotals={editTotals}
             />
           </SlideScreen>
       </BlurTargetView>

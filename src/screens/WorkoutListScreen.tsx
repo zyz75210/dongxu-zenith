@@ -11,7 +11,7 @@ import {
 } from '../workout';
 import { jumpStyleLabel, type JumpStyle } from '../jumpStyle';
 import { dateKeyOf } from '../utils/date';
-import { groupDigits, type Totals } from '../totals';
+import { formatTotalDuration, groupDigits, type Totals } from '../totals';
 
 /**
  * 解析成绩页搜索输入。和主页的 parseDateInput 不同：
@@ -78,6 +78,22 @@ type Props = {
   onDeleteMany: (ids: string[]) => void;
   /** 清零累计数据（编辑模式里明确确认后才调） */
   onResetTotals: () => void;
+  /** 手动修正某一项累计数据（编辑模式里输入数字保存后调） */
+  onEditTotals: (
+    patch: Partial<Pick<Totals, 'totalDuration' | 'totalSessions' | 'activeDays'>>,
+  ) => void;
+};
+
+/** 可以手动改的三项累计：（总跳绳个数由训练累加，不开放手改） */
+type TotalKey = 'totalDuration' | 'totalSessions' | 'activeDays';
+
+type TotalField = {
+  key: TotalKey;
+  title: string;
+  /** 输入单位，写进弹窗标题下面 */
+  unit: string;
+  /** 当前值换算成输入单位后的数字 */
+  value: number;
 };
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -101,19 +117,24 @@ function groupTitleOf(key: string, now: Date): string {
  * 训练页底部「成绩」和右上角三点里的「历史成绩」都指向这里 ——
  * 两个入口、一个页面，不会出现两套各自维护的记录。
  *
- * 版式：顶部一块统计（本月次数 / 连续天数 / 两种跳法的最好成绩），
+ * 版式：顶部一块统计（本月次数 / 连续天数 / 两种跳法的最好成绩 / 累计时长与次数），
  * 下面按天折叠的记录。统计置顶是因为「我最近练得怎么样」比
  * 「我 11 月 23 日练了什么」更常被看。
  *
- * 右上角「编辑」进入批量删除模式；累计数据（历史总数 / 最高成绩）
+ * 右上角「编辑」进入批量删除模式；累计数据（总个数 / 时长 / 次数 / 运动天数 / 最高成绩）
  * 不随记录删除而减少，只有在这个模式里点「清零」并二次确认才会归零。
+ * 后三项也可以在编辑模式里逐项手改。
  */
 function WorkoutListScreen({
   active, workouts, totals, onBack, onRename, onDelete, onDeleteMany, onResetTotals,
+  onEditTotals,
 }: Props) {
   /** 正在改名的记录；null = 弹窗关着 */
   const [renaming, setRenaming] = useState<Workout | null>(null);
   const [draft, setDraft] = useState('');
+  /** 正在改的累计项；null = 弹窗关着 */
+  const [totalEdit, setTotalEdit] = useState<TotalField | null>(null);
+  const [totalDraft, setTotalDraft] = useState('');
   /** 页面内轻提示（视频待开发、统计口径说明都用它） */
   const [toast, setToast] = useState('');
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -143,6 +164,48 @@ function WorkoutListScreen({
   }, []);
 
   const stats: WorkoutStats = useMemo(() => computeStats(workouts), [workouts]);
+
+  /** 累计时长的显示单位（<1 小时用分钟，否则小时一位小数） */
+  const dur = useMemo(() => formatTotalDuration(totals.totalDuration), [totals.totalDuration]);
+
+  /** 打开某一项的编辑弹窗：时长按分钟填，次数和天数按原值填 */
+  const openTotalEdit = useCallback((key: TotalKey) => {
+    if (key === 'totalDuration') {
+      const minutes = Math.round(totals.totalDuration / 60);
+      setTotalEdit({ key, title: '累计训练时长', unit: '分钟', value: minutes });
+      setTotalDraft(String(minutes));
+      return;
+    }
+    if (key === 'totalSessions') {
+      setTotalEdit({ key, title: '累计训练次数', unit: '次', value: totals.totalSessions });
+      setTotalDraft(String(totals.totalSessions));
+      return;
+    }
+    setTotalEdit({ key, title: '累计运动天数', unit: '天', value: totals.activeDays });
+    setTotalDraft(String(totals.activeDays));
+  }, [totals.totalDuration, totals.totalSessions, totals.activeDays]);
+
+  const closeTotalEdit = useCallback(() => setTotalEdit(null), []);
+
+  const submitTotalEdit = useCallback(() => {
+    if (!totalEdit) return;
+    // 只留数字和小数点：用户可能从别处复制带单位的字符串进来
+    const raw = totalDraft.replace(/[^\d.]/g, '');
+    const n = raw ? Number(raw) : 0;
+    if (!Number.isFinite(n) || n < 0) {
+      setTotalEdit(null);
+      return;
+    }
+    if (totalEdit.key === 'totalDuration') {
+      onEditTotals({ totalDuration: Math.round(n * 60) });
+    } else if (totalEdit.key === 'totalSessions') {
+      onEditTotals({ totalSessions: Math.round(n) });
+    } else {
+      onEditTotals({ activeDays: Math.round(n) });
+    }
+    setTotalEdit(null);
+    showToast('已保存');
+  }, [totalEdit, totalDraft, onEditTotals, showToast]);
 
   /** 当前搜索条件（null = 没在筛选，显示全部） */
   const filter = useMemo(() => parseWorkoutQuery(query), [query]);
@@ -290,7 +353,7 @@ function WorkoutListScreen({
     if (ids.length === 0) return;
     Alert.alert(
       `删除 ${ids.length} 条训练记录？`,
-      '累计数据（历史总跳绳个数、历史最高成绩）不会跟着减少，删完仍然是原来的数字。',
+      '累计数据（总跳绳个数、训练时长、训练次数、运动天数）和两项最高成绩不会跟着减少，删完仍然是原来的数字。',
       [
         { text: '取消', style: 'cancel' },
         {
@@ -310,7 +373,7 @@ function WorkoutListScreen({
   const confirmResetTotals = () => {
     Alert.alert(
       '清零累计数据？',
-      '历史总跳绳个数和两项最高成绩都会归零，训练记录本身不受影响。这个操作不能撤销。',
+      '四项累计（总跳绳个数、训练时长、训练次数、运动天数）和两项最高成绩都会归零，训练记录本身不受影响。这个操作不能撤销。',
       [
         { text: '取消', style: 'cancel' },
         {
@@ -496,6 +559,52 @@ function WorkoutListScreen({
               </View>
             </View>
 
+            {/* 下面三项可以点开手改：记录删多了、换手机补录时能自己校准 */}
+            <TouchableOpacity
+              style={styles.totalsRow}
+              activeOpacity={0.7}
+              onPress={() => openTotalEdit('totalDuration')}
+              accessibilityRole="button"
+              accessibilityLabel="编辑累计训练时长"
+            >
+              <Text style={styles.totalsLabel}>累计训练时长</Text>
+              <View style={styles.totalsValueRow}>
+                <Text style={styles.totalsValue}>{dur.num}</Text>
+                <Text style={styles.totalsUnit}>{dur.unit}</Text>
+                <Ionicons name="pencil" size={11} color={C.primary} style={styles.pencil} />
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.totalsRow}
+              activeOpacity={0.7}
+              onPress={() => openTotalEdit('totalSessions')}
+              accessibilityRole="button"
+              accessibilityLabel="编辑累计训练次数"
+            >
+              <Text style={styles.totalsLabel}>累计训练次数</Text>
+              <View style={styles.totalsValueRow}>
+                <Text style={styles.totalsValue}>{totals.totalSessions}</Text>
+                <Text style={styles.totalsUnit}>次</Text>
+                <Ionicons name="pencil" size={11} color={C.primary} style={styles.pencil} />
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.totalsRow}
+              activeOpacity={0.7}
+              onPress={() => openTotalEdit('activeDays')}
+              accessibilityRole="button"
+              accessibilityLabel="编辑累计运动天数"
+            >
+              <Text style={styles.totalsLabel}>累计运动天数</Text>
+              <View style={styles.totalsValueRow}>
+                <Text style={styles.totalsValue}>{totals.activeDays}</Text>
+                <Text style={styles.totalsUnit}>天</Text>
+                <Ionicons name="pencil" size={11} color={C.primary} style={styles.pencil} />
+              </View>
+            </TouchableOpacity>
+
             <View style={styles.totalsRow}>
               <Text style={styles.totalsLabel}>换脚跳 30 秒最高</Text>
               <View style={styles.totalsValueRow}>
@@ -538,7 +647,8 @@ function WorkoutListScreen({
             activeOpacity={0.9}
             onPress={() => showToast(
               `只有标准档位参与评比：换脚跳 ${durationWord(STANDARD.alternate.timerTarget)} / ${STANDARD.alternate.countTarget} 个，`
-              + `并脚跳 ${durationWord(STANDARD.together.timerTarget)} / ${STANDARD.together.countTarget} 个`,
+              + `并脚跳 ${durationWord(STANDARD.together.timerTarget)} / ${STANDARD.together.countTarget} 个\n`
+              + '累计时长和次数只算定时跳、定数跳，花样跳与自由跳只进总个数',
             )}
           >
             <View style={styles.sumRow}>
@@ -570,6 +680,37 @@ function WorkoutListScreen({
 
             {renderBest('alternate', stats.best.alternate)}
             {renderBest('together', stats.best.together)}
+
+            {/*
+              累计三项和最好成绩挨着放：都是"练了这么久，总共攒下多少"。
+              总跳绳个数放在编辑模式的累计卡里，这一屏只留时长和次数两个最常看的。
+            */}
+            <View style={styles.statsLine} />
+
+            <View style={styles.accHead}>
+              <Text style={styles.bestHeadText}>累计</Text>
+              <Text style={styles.accHint}>删记录不影响</Text>
+            </View>
+
+            <View style={styles.accRow}>
+              <View style={styles.accItem}>
+                <Text style={styles.accLabel}>训练时长</Text>
+                <View style={styles.accValueRow}>
+                  <Text style={styles.accValue}>{dur.num}</Text>
+                  <Text style={styles.accUnit}>{dur.unit}</Text>
+                </View>
+              </View>
+
+              <View style={styles.accDivider} />
+
+              <View style={styles.accItem}>
+                <Text style={styles.accLabel}>训练次数</Text>
+                <View style={styles.accValueRow}>
+                  <Text style={styles.accValue}>{totals.totalSessions}</Text>
+                  <Text style={styles.accUnit}>次</Text>
+                </View>
+              </View>
+            </View>
           </TouchableOpacity>
         )}
 
@@ -744,6 +885,53 @@ function WorkoutListScreen({
           </View>
         </KeyboardAvoidingView>
       </Modal>
+
+      {/* 手动改累计数据：单位写在输入框右侧，避免"12 是分钟还是小时"的歧义 */}
+      <Modal
+        visible={!!totalEdit}
+        transparent
+        animationType="fade"
+        onRequestClose={closeTotalEdit}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalMask}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>{totalEdit?.title ?? ''}</Text>
+            <Text style={styles.modalHint}>只改累计数字，不影响训练记录</Text>
+
+            <View style={styles.totalInputRow}>
+              <TextInput
+                style={styles.totalInput}
+                value={totalDraft}
+                onChangeText={(v) => setTotalDraft(v.replace(/[^\d.]/g, '').slice(0, 9))}
+                keyboardType="decimal-pad"
+                autoFocus
+                selectTextOnFocus
+                placeholder="0"
+                placeholderTextColor={C.gray}
+              />
+              <Text style={styles.totalInputUnit}>{totalEdit?.unit ?? ''}</Text>
+            </View>
+
+            {totalEdit?.key === 'totalDuration' ? (
+              <Text style={styles.modalHint}>
+                现在显示为 {dur.num} {dur.unit}，这里按分钟填
+              </Text>
+            ) : null}
+
+            <View style={styles.modalBtns}>
+              <TouchableOpacity style={styles.cancelBtn} activeOpacity={0.85} onPress={closeTotalEdit}>
+                <Text style={styles.cancelText}>取消</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.okBtn} activeOpacity={0.85} onPress={submitTotalEdit}>
+                <Text style={styles.okText}>保存</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 }
@@ -841,6 +1029,23 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
 
+  /* ---- 累计（普通模式，接在最好成绩下面） ---- */
+  accHead: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  accHint: { fontSize: 9.5, color: C.gray },
+  accRow: { flexDirection: 'row', alignItems: 'center' },
+  accItem: { flex: 1, gap: 4 },
+  accLabel: { fontSize: 10, color: C.gray },
+  accValueRow: { flexDirection: 'row', alignItems: 'baseline', gap: 3 },
+  accValue: {
+    fontSize: 18, fontWeight: '700', color: C.text,
+    fontVariant: ['tabular-nums'],
+  },
+  accUnit: { fontSize: 10, color: C.sub },
+  accDivider: { width: 1, height: 26, backgroundColor: '#DFE6F5', marginHorizontal: 12 },
+
   /* ---- 累计数据（编辑模式顶部） ---- */
   totalsCard: {
     padding: 14, borderRadius: 18,
@@ -868,6 +1073,8 @@ const styles = StyleSheet.create({
     marginTop: 8, paddingVertical: 4,
   },
   resetText: { fontSize: 11.5, color: C.danger },
+  /** 可手改的那几行末尾的小铅笔 */
+  pencil: { marginLeft: 4 },
 
   /* ---- 记录胶囊 ---- */
   pill: {
@@ -952,6 +1159,17 @@ const styles = StyleSheet.create({
     backgroundColor: C.white,
   },
   modalTitle: { fontSize: 14, fontWeight: '700', color: C.text },
+  modalHint: { fontSize: 10.5, color: C.sub, marginTop: -4 },
+  totalInputRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    height: 54, borderRadius: 12, paddingHorizontal: 13,
+    backgroundColor: C.soft,
+  },
+  totalInput: {
+    flex: 1, fontSize: 20, fontWeight: '700', color: C.text,
+    paddingVertical: 0, fontVariant: ['tabular-nums'],
+  },
+  totalInputUnit: { fontSize: 12, color: C.sub, fontWeight: '600' },
   modalInput: {
     height: 44, borderRadius: 12, paddingHorizontal: 13,
     backgroundColor: C.soft, color: C.text, fontSize: 13,
