@@ -271,16 +271,17 @@ function ContentScreen({ stats, onOpenMap, onSoon }: Props) {
             </TouchableOpacity>
           </View>
 
-          {/* 段位进度独立成行，不嵌进跳法按钮 */}
+          {/* 段位进度独立成行，不嵌进跳法按钮；阶梯样式与花样卡一致，按行内空间缩放 */}
           <View style={styles.speedFoot}>
-            <Text style={styles.progText}>{modeWord} {speedLv} / {total} 段</Text>
-            <View style={styles.dots}>
+            <Text style={styles.progText}>{modeWord} {speedLv}/{total}</Text>
+            <View style={styles.speedBars}>
               {Array.from({ length: total }, (_, i) => (
                 <View
                   key={i}
                   style={[
-                    styles.dot,
-                    i < speedLv ? styles.dotOn : i === speedLv ? styles.dotCur : null,
+                    styles.speedBar,
+                    { height: 5 + i * 1.875 },
+                    i < speedLv ? styles.barOn : i === speedLv ? styles.barCur : null,
                   ]}
                 />
               ))}
@@ -417,11 +418,12 @@ const styles = StyleSheet.create({
   enter: {
     marginLeft: 'auto',
     backgroundColor: C.white, borderRadius: 999,
-    paddingHorizontal: 12, paddingVertical: 7,
+    paddingHorizontal: 12, paddingVertical: 6,
     flexDirection: 'row', alignItems: 'center', gap: 4,
   },
-  enterText: { fontSize: 10, lineHeight: 12, fontWeight: '800', color: '#2F6FD0' },
-  enterArrow: { fontSize: 10, lineHeight: 12, fontWeight: '400', color: '#2F6FD0' },
+  // 行高 14 而不是 12：10px 中文的自然行高约 14，压到 12 会把字底裁掉
+  enterText: { fontSize: 10, lineHeight: 14, fontWeight: '800', color: '#2F6FD0' },
+  enterArrow: { fontSize: 10, lineHeight: 14, fontWeight: '400', color: '#2F6FD0' },
 
   modes: { flexDirection: 'row', gap: 10, marginTop: 6 },
   mode: {
@@ -445,10 +447,12 @@ const styles = StyleSheet.create({
     fontSize: 9.5, lineHeight: 13, fontWeight: '600',
     color: 'rgba(255,255,255,.84)',
   },
-  dots: { flexDirection: 'row', alignItems: 'center', gap: 3, marginLeft: 8 },
-  dot: { width: 9, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,.24)' },
-  dotCur: { backgroundColor: 'rgba(255,255,255,.50)' },
-  dotOn: { backgroundColor: C.white },
+  // 速度和花样共用“阶梯”语言：这行空间窄，竖条缩到 12×20，仍按段位递增
+  speedBars: {
+    flex: 1, height: 20, marginHorizontal: 10,
+    flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between',
+  },
+  speedBar: { width: 12, borderRadius: 4, backgroundColor: 'rgba(255,255,255,.28)' },
 
   more: {
     marginTop: 24, height: 44, borderRadius: 22,
