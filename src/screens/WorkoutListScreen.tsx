@@ -7,7 +7,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { C } from '../theme';
 import {
   computeStats, durationWord, formatClock, formatDuration, MODE_WORD, STANDARD,
-  type StyleBest, type Workout, type WorkoutStats,
+  type Workout, type WorkoutStats,
 } from '../workout';
 import { jumpStyleLabel, type JumpStyle } from '../jumpStyle';
 import { dateKeyOf } from '../utils/date';
@@ -390,9 +390,16 @@ function WorkoutListScreen({
 
   if (!active) return null;
 
-  /** 一种跳法的最好成绩：两个档位并排 */
-  const renderBest = (style: JumpStyle, b: StyleBest) => {
+  /**
+   * 一种跳法的最好成绩：两个档位并排。
+   *
+   * 数据取自 `totals` 而不是从记录现算 —— 删掉创纪录那条记录，
+   * 这里的号码不会跟着变小（成绩页和知识页速度段位读的是同一份）。
+   */
+  const renderBest = (style: JumpStyle) => {
     const std = STANDARD[style];
+    const timer = style === 'alternate' ? totals.bestAlternate30 : totals.bestTogether60;
+    const fast = style === 'alternate' ? totals.bestAlternateCount : totals.bestTogetherCount;
     return (
       <View style={styles.bestRow} key={style}>
         <Text style={styles.bestStyle}>{jumpStyleLabel(style)}</Text>
@@ -400,14 +407,14 @@ function WorkoutListScreen({
         <View style={styles.bestItem}>
           <Text style={styles.bestCond}>{durationWord(std.timerTarget)}</Text>
           <Text style={styles.bestValue}>
-            {b.timer ? `${b.timer.count} 个` : '—'}
+            {timer ? `${groupDigits(timer.count)} 个` : '—'}
           </Text>
         </View>
 
         <View style={styles.bestItem}>
           <Text style={styles.bestCond}>{std.countTarget} 个</Text>
           <Text style={styles.bestValue}>
-            {b.count ? formatDuration(b.count.duration) : '—'}
+            {fast ? formatDuration(fast.seconds) : '—'}
           </Text>
         </View>
       </View>
@@ -648,7 +655,8 @@ function WorkoutListScreen({
             onPress={() => showToast(
               `只有标准档位参与评比：换脚跳 ${durationWord(STANDARD.alternate.timerTarget)} / ${STANDARD.alternate.countTarget} 个，`
               + `并脚跳 ${durationWord(STANDARD.together.timerTarget)} / ${STANDARD.together.countTarget} 个\n`
-              + '累计时长和次数只算定时跳、定数跳，花样跳与自由跳只进总个数',
+              + '最好成绩单独保存，删训练记录不会让它变小\n'
+              + '累计时长和次数只算定时跳、定数跳',
             )}
           >
             <View style={styles.sumRow}>
@@ -678,8 +686,8 @@ function WorkoutListScreen({
               <Ionicons name="information-circle-outline" size={13} color={C.gray} />
             </View>
 
-            {renderBest('alternate', stats.best.alternate)}
-            {renderBest('together', stats.best.together)}
+            {renderBest('alternate')}
+            {renderBest('together')}
 
             {/*
               累计三项和最好成绩挨着放：都是"练了这么久，总共攒下多少"。

@@ -40,11 +40,16 @@ import { dateKeyOf } from './utils/date';
  * 所以这里存「已计入日期」的集合（activeDayKeys），同一天练两次只加一天，
  * 补勾昨天的日程也不会重复计 —— 只记一个"最近一天"是对付不了补勾的。
  *
- * ## 最高成绩只记两个档位
+ * ## 最高成绩只记四个档位（2 种跳法 × 2 种计分方式）
  *
- * 最高成绩只认「换脚跳 30 秒」和「并脚跳 1 分钟」—— 这是两种跳法的标准档位，
- * 也只有这两个档位之间可以横向比。跳 3 分钟 400 个和跳 30 秒 100 个谁"更好"
+ *   换脚跳 30 秒 → 比个数      换脚跳 200 个 → 比用时
+ *   并脚跳 1 分钟 → 比个数     并脚跳 300 个 → 比用时
+ *
+ * 只有这四组内部可以横向比。跳 3 分钟 400 个和跳 30 秒 100 个谁"更好"
  * 没法回答，所以其它时长/个数一律不参与最高评选（但会照常累加进总数）。
+ *
+ * 这四项是**成绩页和知识页速度段位共用的同一份数据**：
+ * 用户删掉创纪录那条记录，号码不会跟着变小 —— 只有主动「清零」才会归零。
  */
 
 const TOTALS_KEY = 'zenith.totals.v1';
@@ -55,14 +60,18 @@ const TOTALS_KEY = 'zenith.totals.v1';
  * 1（隐含，早期只有 totalJumps + 两项最高）
  * 2（增加时长 / 次数 / 运动天数）
  * 3（运动天数改成按日期存键，支持「已完成日程 → 也算一天」）
+ * 4（最好成绩补齐定数跳档位：200 / 300 个的最快用时，成绩页与速度段位共用）
  *
  * 老数据没有 v 字段，读出来按 1 处理，再由 `migrateTotals` 按现有数据重建一次。
  * 注意：清零后写入的是当前版本的空对象，所以清零不会被重建逻辑"救活"。
  */
-export const TOTALS_VERSION = 3;
+export const TOTALS_VERSION = 4;
 
 /** 一条最高成绩：多少个、什么时候创的 */
 export type BestEntry = { count: number; at: number };
+
+/** 一条最快用时：定数跳跳完标准个数用了多少秒 */
+export type BestTime = { seconds: number; at: number };
 
 export type Totals = {
   /** 数据结构版本，见 TOTALS_VERSION */
@@ -83,10 +92,14 @@ export type Totals = {
    * 一年也就 365 个短字符串，存全量最省心。
    */
   activeDayKeys: string[];
-  /** 换脚跳 30 秒的最高个数 */
+  /** 换脚跳 30 秒的最高个数（定时跳档位） */
   bestAlternate30: BestEntry | null;
-  /** 并脚跳 1 分钟的最高个数 */
+  /** 并脚跳 1 分钟的最高个数（定时跳档位） */
   bestTogether60: BestEntry | null;
+  /** 换脚跳 200 个的最快用时（定数跳档位） */
+  bestAlternateCount: BestTime | null;
+  /** 并脚跳 300 个的最快用时（定数跳档位） */
+  bestTogetherCount: BestTime | null;
 };
 
 export const EMPTY_TOTALS: Totals = {
@@ -98,6 +111,8 @@ export const EMPTY_TOTALS: Totals = {
   activeDayKeys: [],
   bestAlternate30: null,
   bestTogether60: null,
+  bestAlternateCount: null,
+  bestTogetherCount: null,
 };
 
 /**
@@ -192,6 +207,22 @@ function bestSlotOf(w: Workout): 'alt' | 'tog' | null {
   return style === 'alternate' ? 'alt' : 'tog';
 }
 
+/**
+ * 这次训练算不算「定数跳标准档位」——比的是用时（越短越好）。
+ *
+ * 口径和 `computeStats` 一致：定数跳 + 目标等于标准个数 + 真的跳够了。
+ * 只跳一半就停的不算 —— 那不是一个可比的成绩。
+ */
+function countedSlotOf(w: Workout): 'alt' | 'tog' | null {
+  if (w.mode !== 'count') return null;
+  const style = w.jumpStyle === 'alternate' ? 'alternate' : 'together';
+  const target = STANDARD[style].countTarget;
+  if (Math.round(w.target) !== target) return null;
+  if (w.count < target) return null;
+  if (!(w.duration > 0)) return null;
+  return style === 'alternate' ? 'alt' : 'tog';
+}
+
 /** 把一条训练记录累加进累计数据（返回新对象，不改入参） */
 export function applyWorkout(t: Totals, w: Workout): Totals {
   const day = dateKeyOf(new Date(w.at));
@@ -208,6 +239,8 @@ export function applyWorkout(t: Totals, w: Workout): Totals {
     totalSessions: t.totalSessions + (counts ? 1 : 0),
     bestAlternate30: t.bestAlternate30,
     bestTogether60: t.bestTogether60,
+    bestAlternateCount: t.bestAlternateCount,
+    bestTogetherCount: t.bestTogetherCount,
   };
 
   const slot = effective ? bestSlotOf(w) : null;
@@ -218,6 +251,19 @@ export function applyWorkout(t: Totals, w: Workout): Totals {
   } else if (slot === 'tog') {
     if (!next.bestTogether60 || w.count > next.bestTogether60.count) {
       next.bestTogether60 = { count: Math.round(w.count), at: w.at };
+    }
+  }
+
+  // 定数跳比用时：越短越好，所以是取小
+  const cSlot = effective ? countedSlotOf(w) : null;
+  const secs = Math.round(w.duration || 0);
+  if (cSlot === 'alt') {
+    if (!next.bestAlternateCount || secs < next.bestAlternateCount.seconds) {
+      next.bestAlternateCount = { seconds: secs, at: w.at };
+    }
+  } else if (cSlot === 'tog') {
+    if (!next.bestTogetherCount || secs < next.bestTogetherCount.seconds) {
+      next.bestTogetherCount = { seconds: secs, at: w.at };
     }
   }
 
@@ -240,16 +286,12 @@ export function rebuildTotals(list: Workout[]): Totals {
 /**
  * 一次性迁移：把旧版本的累计数据对齐到当前口径。
  *
- * 只在「版本 < 3」或「盘上还没有累计数据」时真正干活，
+ * 只在「版本落后」或「盘上还没有累计数据」时真正干活，
  * 已经是最新版本就原样返回 —— 所以用户清零之后不会被重算回来。
  *
- * 为什么必须重建而不能增量补：旧版本（v2）把「0 个的记录」也算进了天数和次数，
- * 那些脏数据已经写进数字里，只能按现有数据重算一次才能校准。
- *
- * 重建的三项：
- *   · 天数 = 有效成绩记录的日期 ∪ 已完成训练日程的日期
- *   · 次数 / 时长 = 有效且属于定时跳、定数跳的记录（和 applyWorkout 同口径）
- * 总个数与两项最高成绩保持原样（那是荣誉累计，不能按现存记录倒推）。
+ * 干什么：
+ *   · v3 以前：天数 / 次数 / 时长按现有数据重算（旧版本把 0 个的记录也算进去了）
+ *   · 所有旧版本：最好成绩和现存记录取并集（只会更优，不会把保险层冲小）
  *
  * @param t       盘上读到的累计数据；null = 从没存过
  * @param records 现存训练记录（最多 300 条，更早的只能认了）
@@ -266,50 +308,120 @@ export function migrateTotals(
   if (t && t.v >= TOTALS_VERSION) return t;
 
   const base = t ?? rebuildTotals(records);
+  let next: Totals = base;
 
-  const days = new Set<string>();
-  let duration = 0;
-  let sessions = 0;
+  // v3 以前：三项重算。v3 的数据已经是干净口径，重算只会覆盖用户手改过的值
+  if (!t || t.v < 3) {
+    const days = new Set<string>();
+    let duration = 0;
+    let sessions = 0;
 
-  /** 那天有记录（不论有没有成绩） / 那天有有效成绩 —— 只用来识别旧 bug 留下的空训练 */
-  const daysWithRecords = new Set<string>();
-  const daysWithEffective = new Set<string>();
+    /** 那天有记录（不论有没有成绩） / 那天有有效成绩 —— 只用来识别旧 bug 留下的空训练 */
+    const daysWithRecords = new Set<string>();
+    const daysWithEffective = new Set<string>();
+
+    for (const w of records) {
+      const day = dateKeyOf(new Date(w.at));
+      if (!day) continue;
+      daysWithRecords.add(day);
+      if (!isEffectiveWorkout(w)) continue;
+
+      daysWithEffective.add(day);
+      days.add(day);
+      if (isCountedMode(w.mode)) {
+        duration += Math.max(0, Math.round(w.duration || 0));
+        sessions += 1;
+      }
+    }
+
+    for (const s of schedules) {
+      if (!isTrainingDone(s, todayKey)) continue;
+      /*
+       * 那天有记录、但一条有效成绩都没有 —— 这是旧版本的坑：
+       * 0 个的训练也把清单 +1 组，于是日程被自动勾成完成。
+       * 用户实际什么都没跳，这种"完成"不能算运动一天。
+       * 手动勾完成的日子通常一条记录都没有，不受这条影响。
+       */
+      if (daysWithRecords.has(s.date) && !daysWithEffective.has(s.date)) continue;
+      days.add(s.date);
+    }
+
+    const keys = [...days].sort();
+    next = {
+      ...base,
+      totalDuration: duration,
+      totalSessions: sessions,
+      activeDayKeys: keys,
+      activeDays: keys.length,
+    };
+  }
+
+  /*
+   * 最好成绩：和现存记录取并集。
+   *
+   * 为什么合并而不是重算：这两项是「保险层」——用户删掉创纪录那条记录之后，
+   * 号码不能跟着变小。所以只接受更优的一方，永远不会把已有成绩冲低。
+   */
+  const b = bestsOf(records);
+  return {
+    ...next,
+    v: TOTALS_VERSION,
+    bestAlternate30: maxEntry(next.bestAlternate30, b.alt30),
+    bestTogether60: maxEntry(next.bestTogether60, b.tog60),
+    bestAlternateCount: minTime(next.bestAlternateCount, b.altCount),
+    bestTogetherCount: minTime(next.bestTogetherCount, b.togCount),
+  };
+}
+
+type BestBundle = {
+  alt30: BestEntry | null;
+  tog60: BestEntry | null;
+  altCount: BestTime | null;
+  togCount: BestTime | null;
+};
+
+/** 从一批记录里挑出四个档位的最好成绩（用于迁移时和已存的取并集） */
+function bestsOf(records: Workout[]): BestBundle {
+  let alt30: BestEntry | null = null;
+  let tog60: BestEntry | null = null;
+  let altCount: BestTime | null = null;
+  let togCount: BestTime | null = null;
 
   for (const w of records) {
-    const day = dateKeyOf(new Date(w.at));
-    if (!day) continue;
-    daysWithRecords.add(day);
     if (!isEffectiveWorkout(w)) continue;
 
-    daysWithEffective.add(day);
-    days.add(day);
-    if (isCountedMode(w.mode)) {
-      duration += Math.max(0, Math.round(w.duration || 0));
-      sessions += 1;
+    const s = bestSlotOf(w);
+    if (s === 'alt') {
+      if (!alt30 || w.count > alt30.count) alt30 = { count: Math.round(w.count), at: w.at };
+    } else if (s === 'tog') {
+      if (!tog60 || w.count > tog60.count) tog60 = { count: Math.round(w.count), at: w.at };
+    }
+
+    const c = countedSlotOf(w);
+    if (!c) continue;
+    const secs = Math.round(w.duration || 0);
+    if (c === 'alt') {
+      if (!altCount || secs < altCount.seconds) altCount = { seconds: secs, at: w.at };
+    } else if (!togCount || secs < togCount.seconds) {
+      togCount = { seconds: secs, at: w.at };
     }
   }
 
-  for (const s of schedules) {
-    if (!isTrainingDone(s, todayKey)) continue;
-    /*
-     * 那天有记录、但一条有效成绩都没有 —— 这是旧版本的坑：
-     * 0 个的训练也把清单 +1 组，于是日程被自动勾成完成。
-     * 用户实际什么都没跳，这种"完成"不能算运动一天。
-     * 手动勾完成的日子通常一条记录都没有，不受这条影响。
-     */
-    if (daysWithRecords.has(s.date) && !daysWithEffective.has(s.date)) continue;
-    days.add(s.date);
-  }
+  return { alt30, tog60, altCount, togCount };
+}
 
-  const keys = [...days].sort();
-  return {
-    ...base,
-    v: TOTALS_VERSION,
-    totalDuration: duration,
-    totalSessions: sessions,
-    activeDayKeys: keys,
-    activeDays: keys.length,
-  };
+/** 两个「个数」成绩取大的；有一边为空就取另一边 */
+function maxEntry(a: BestEntry | null, b: BestEntry | null): BestEntry | null {
+  if (!a) return b;
+  if (!b) return a;
+  return b.count > a.count ? b : a;
+}
+
+/** 两个「用时」成绩取小的；有一边为空就取另一边 */
+function minTime(a: BestTime | null, b: BestTime | null): BestTime | null {
+  if (!a) return b;
+  if (!b) return a;
+  return b.seconds < a.seconds ? b : a;
 }
 
 function parseEntry(v: unknown): BestEntry | null {
@@ -319,6 +431,16 @@ function parseEntry(v: unknown): BestEntry | null {
   const at = Number(o.at);
   if (!Number.isFinite(count) || count <= 0) return null;
   return { count: Math.round(count), at: Number.isFinite(at) ? at : 0 };
+}
+
+/** 读一条「最快用时」：秒数必须为正，否则当没有 */
+function parseTime(v: unknown): BestTime | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const seconds = Number(o.seconds);
+  const at = Number(o.at);
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  return { seconds: Math.round(seconds), at: Number.isFinite(at) ? at : 0 };
 }
 
 /** 读非负整数：NaN / 负数 / 空一律当 0，别让脏数据把整份累计带崩 */
@@ -356,6 +478,8 @@ export async function loadTotals(): Promise<Totals | null> {
       activeDayKeys: keys,
       bestAlternate30: parseEntry(p.bestAlternate30),
       bestTogether60: parseEntry(p.bestTogether60),
+      bestAlternateCount: parseTime(p.bestAlternateCount),
+      bestTogetherCount: parseTime(p.bestTogetherCount),
     };
   } catch {
     // 读坏了就当没存过，让上层用现有记录重建一次 —— 比返回全 0 更安全
