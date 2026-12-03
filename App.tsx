@@ -1283,6 +1283,7 @@ export default function App() {
                 workouts={workouts}
                 schedules={schedules}
                 trainedDays={trainedDays}
+                stats={gradeStat}
                 onSoon={pressSoon}
               />
             ) : (

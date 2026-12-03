@@ -10,6 +10,10 @@ import { pinSummary, weekExecution, weekSummary } from '../growth';
 import type { Totals } from '../totals';
 import type { Schedule } from '../data';
 import type { Workout } from '../workout';
+import { isLit, type StageStat } from '../content/gradeProgress';
+import { speedLevel } from '../content/speedGrades';
+import { activeDatesOf, longestStreak } from '../utils/streak';
+import { dateKeyOf } from '../utils/date';
 
 /**
  * 积累页 · 运动置顶版
@@ -32,6 +36,8 @@ type Props = {
   schedules: Schedule[];
   /** 有有效训练记录的日期：和首页数据条同一份，保证连击两边一致 */
   trainedDays: Set<string>;
+  /** 花样九段的掌握情况：段位卡用它数「点亮了几段」 */
+  stats: StageStat[];
   /** 统一提示：这一版的入口都还没接，点哪里都走这里 */
   onSoon: (label: string) => void;
 };
@@ -63,6 +69,15 @@ type Widget = {
   pct?: number;
   /** 小板块底部的迷你柱（百分比高度） */
   spark?: number[];
+  /**
+   * 阶梯点亮数：下标 i < lit 的柱子用主色，其余用浅色。
+   * 段位卡用它把「点了几段」画出来，和知识库首页的阶梯同一套语言。
+   */
+  lit?: number;
+  /** 小板块右上角的小字，如「最高 128 个」 */
+  right?: string;
+  /** 小板块底部的一行说明，和 spark 二选一（两者都有时优先 spark） */
+  sub?: string;
   /** 三个数并排：步数 / 千卡 / 分钟 */
   stats?: { n: string; u: string }[];
   /** 跳绳专用：累计 / 今日 / 连续天数 */
@@ -121,49 +136,61 @@ const WIDGETS: Widget[] = [
     pct: 0,
     ring: 0,
   },
-  {
-    id: 'time',
-    name: '时间投入',
-    icon: 'chart-timeline-variant',
-    size: 'wide',
-    desc: '看清每一分钟的去向',
-    num: '12.5',
-    unit: '小时 / 本周',
-    meta: (<>目标 14 小时 · 完成 <Text style={HI}>89%</Text></>),
-    pct: 89,
-  },
+  /*
+   * 下面四张是「战绩卡」，一张回答一件事，数据全部来自真实记录：
+   *   火花连击  → 现在连了多少天（trainingStreak）
+   *   花样段位  → 点亮了几段（gradeStat 里的 isLit）
+   *   换脚跳    → 速度段位 + 30 秒最高（totals.bestAlternate30）
+   *   并脚跳    → 速度段位 + 1 分钟最高（totals.bestTogether60）
+   *
+   * 原先的「时间投入 / 月度报告 / 里程碑」已删除：
+   * 时间投入的 14 小时目标没有设置项，月度报告的轮播没有入口，
+   * 里程碑连阈值表都没有 —— 三个都没法接真数据，占着位置只是在骗人。
+   */
   {
     id: 'streak',
-    name: '连续打卡',
-    icon: 'flag-outline',
+    name: '火花连击',
+    icon: 'fire',
     size: 'small',
-    num: '18',
+    num: '0',
     unit: '天',
-    spark: [42, 58, 50, 72, 64, 86, 78],
+    sub: '最长 0 天',
   },
   {
-    id: 'report',
-    name: '月度报告',
-    icon: 'file-document-outline',
+    id: 'flower',
+    name: '花样段位',
+    icon: 'crown-outline',
     size: 'small',
-    num: '6',
-    unit: '期',
-    spark: [30, 48, 62, 55, 70, 66, 82],
+    num: '0',
+    unit: '段',
+    spark: [30, 38, 46, 54, 62, 70, 78, 86, 94],
+    lit: 0,
   },
   {
-    id: 'mile',
-    name: '里程碑',
-    icon: 'flag-outline',
-    size: 'wide',
-    desc: '记录每一个值得纪念的突破',
-    num: '12',
-    unit: '个已达成',
-    meta: '最近 · 连续 30 天不断更',
-    pct: 60,
+    id: 'alt',
+    name: '换脚跳',
+    icon: 'run-fast',
+    size: 'small',
+    num: '0',
+    unit: '段',
+    spark: [30, 38, 46, 54, 62, 70, 78, 86, 94],
+    lit: 0,
+    right: '最高 0 个',
+  },
+  {
+    id: 'tog',
+    name: '并脚跳',
+    icon: 'run-fast',
+    size: 'small',
+    num: '0',
+    unit: '段',
+    spark: [30, 38, 46, 54, 62, 70, 78, 86, 94],
+    lit: 0,
+    right: '最高 0 个',
   },
 ];
 
-function GrowthScreen({ totals, workouts, schedules, trainedDays, onSoon }: Props) {
+function GrowthScreen({ totals, workouts, schedules, trainedDays, stats, onSoon }: Props) {
   /*
    * 置顶卡的数字全部现算：累计数据来自 totals（删记录不缩水的那一份），
    * 14 根柱来自训练记录（近 14 天每日个数）。
@@ -190,8 +217,23 @@ function GrowthScreen({ totals, workouts, schedules, trainedDays, onSoon }: Prop
   );
 
   /** 把算出来的数字填回布局定义，卡片结构本身不动 */
-  const widgets = useMemo(
-    () => WIDGETS.map((w) => {
+  const widgets = useMemo(() => {
+    const todayKey = dateKeyOf(new Date());
+    /*
+     * 火花卡要「最长」而不只是「当前」：已经断过的人看当前是 0，
+     * 会觉得自己什么都没做成 —— 最长那个数才是他真正做到过的。
+     * 日期集合和连击同源，不另算一套。
+     */
+    const longest = longestStreak(activeDatesOf(schedules, trainedDays, todayKey));
+    // 花样：点亮段数（和知识库首页同一个 isLit 判定）
+    const flowerLit = stats.filter(isLit).length;
+
+    const altScore = totals.bestAlternate30?.count ?? 0;
+    const togScore = totals.bestTogether60?.count ?? 0;
+    const altLevel = speedLevel(altScore, 'alternate');
+    const togLevel = speedLevel(togScore, 'together');
+
+    return WIDGETS.map((w) => {
       if (w.id === 'jump') {
         return {
           ...w,
@@ -219,10 +261,35 @@ function GrowthScreen({ totals, workouts, schedules, trainedDays, onSoon }: Prop
           ringText: exec.hasPlan ? `${exec.doneSets}/${exec.totalSets}` : undefined,
         };
       }
+      if (w.id === 'streak') {
+        return {
+          ...w,
+          num: String(week.streak),
+          sub: `最长 ${longest} 天`,
+        };
+      }
+      if (w.id === 'flower') {
+        return { ...w, num: String(flowerLit), lit: flowerLit };
+      }
+      if (w.id === 'alt') {
+        return {
+          ...w,
+          num: String(altLevel),
+          lit: altLevel,
+          right: altScore > 0 ? `30 秒 · ${altScore} 个` : '还没有成绩',
+        };
+      }
+      if (w.id === 'tog') {
+        return {
+          ...w,
+          num: String(togLevel),
+          lit: togLevel,
+          right: togScore > 0 ? `1 分钟 · ${togScore} 个` : '还没有成绩',
+        };
+      }
       return w;
-    }),
-    [week, exec],
-  );
+    });
+  }, [week, exec, schedules, trainedDays, stats, totals]);
 
   return (
     <ScrollView
@@ -444,24 +511,39 @@ function CardBody({ w }: { w: Widget }) {
     );
   }
 
-  // 半栏：图标 → 名字 → 数字 → 底部迷你柱，四段把 150 撑满
+  // 半栏：图标（右上角可带小字）→ 名字 → 数字 → 底部阶梯或说明，四段把 150 撑满
   return (
     <>
       <View style={styles.wt}>
         <View style={styles.wi}>
           <MaterialCommunityIcons name={w.icon as any} size={19} color="#2F6FD0" />
         </View>
+        {w.right ? (
+          <Text style={styles.wRight} numberOfLines={1}>{w.right}</Text>
+        ) : null}
       </View>
       <Text style={styles.wname}>{w.name}</Text>
       <View style={styles.wbig}>
         <Text style={styles.wbigNum}>{w.num}</Text>
         <Text style={styles.wbigUnit}>{w.unit}</Text>
       </View>
-      <View style={styles.wspark}>
-        {(w.spark ?? []).map((h, i) => (
-          <View key={i} style={[styles.wsparkBar, { height: `${h}%` }]} />
-        ))}
-      </View>
+      {w.spark ? (
+        <View style={styles.wspark}>
+          {w.spark.map((h, i) => (
+            <View
+              key={i}
+              style={[
+                styles.wsparkBar,
+                { height: `${h}%` },
+                // 没点亮的段压成浅色：一眼看出「九段里走到第几段」
+                w.lit !== undefined && i >= w.lit ? styles.wsparkBarOff : null,
+              ]}
+            />
+          ))}
+        </View>
+      ) : w.sub ? (
+        <Text style={styles.wsub} numberOfLines={1}>{w.sub}</Text>
+      ) : null}
     </>
   );
 }
@@ -473,8 +555,8 @@ function CardBody({ w }: { w: Widget }) {
  * 环内放「完成组数 / 计划组数」而不是再写一遍百分比 ——
  * 左边大数字已经是百分比，环里重复同一个数等于白占一块地方。
  */
-const RING_SIZE = 60;
-const RING_STROKE = 6;
+const RING_SIZE = 84;
+const RING_STROKE = 8;
 const RING_R = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRC = 2 * Math.PI * RING_R;
 
@@ -717,7 +799,7 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   execRingText: {
-    fontSize: 10.5, fontWeight: '700', color: '#173F80',
+    fontSize: 13, fontWeight: '700', color: '#173F80',
     fontVariant: ['tabular-nums'],
   },
 
@@ -736,9 +818,18 @@ const styles = StyleSheet.create({
   // 22 而不是设计稿的 26：安卓 Text 自带 font padding，四段加起来会顶破 150 的内高
   wspark: { flexDirection: 'row', alignItems: 'flex-end', gap: 3, height: 22, marginTop: 8 },
   wsparkBar: {
-    flex: 1, backgroundColor: '#A8CDF6',
+    flex: 1, backgroundColor: '#2F6FD0',
     borderTopLeftRadius: 2, borderTopRightRadius: 2,
   },
+  // 未点亮的段：浅蓝，和点亮的主蓝拉开层级，但仍看得见轮廓
+  wsparkBarOff: { backgroundColor: '#D6E6FA' },
+  // 小卡右上角的小字（最高成绩）
+  wRight: {
+    marginLeft: 'auto', fontSize: 9, fontWeight: '600',
+    color: '#87A3C8', flexShrink: 1,
+  },
+  // 没有柱状图时的底部说明，占住和柱状图一样的高度，四张卡才对得齐
+  wsub: { fontSize: 9.5, color: '#87A3C8', marginTop: 8, height: 22, lineHeight: 22 },
 });
 
 /** memo：常驻 tab 页，props 只有 onSoon（稳定引用），父级重渲染时整页可以跳过 */
