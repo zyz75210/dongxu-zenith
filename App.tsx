@@ -1276,7 +1276,12 @@ export default function App() {
     const items: Schedule[] = keep.map((d) => ({ ...d, id: mkId() }));
 
     setSchedules((list) => [...list, ...items]);
-    // 排完停在今天，用户抬头就能看到第一条
+    /*
+     * 排完停在今天并且切到日历 tab。
+     * 规划页是从「内容」「积累」两个 tab 进来的，只 setPage('main') 会回到原来那个 tab，
+     * 用户排完看不到任何变化 —— 得让他落在日历上，抬头就是第一条训练。
+     */
+    setTab('calendar');
     setJumpDate(parseDateKey(startKey));
     setPage('main');
 
