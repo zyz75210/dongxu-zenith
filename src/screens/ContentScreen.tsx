@@ -205,7 +205,6 @@ function ContentScreen({ stats, onOpenMap, onSoon }: Props) {
             <Text style={styles.footNote} numberOfLines={1}>{stageNote}</Text>
             <View style={styles.enter}>
               <Text style={styles.enterText}>进入地图</Text>
-              <Text style={styles.enterArrow}>→</Text>
             </View>
           </View>
         </View>
@@ -273,7 +272,7 @@ function ContentScreen({ stats, onOpenMap, onSoon }: Props) {
 
           {/* 段位进度独立成行，不嵌进跳法按钮；阶梯样式与花样卡一致，按行内空间缩放 */}
           <View style={styles.speedFoot}>
-            <Text style={styles.progText}>{modeWord} {speedLv}/{total}</Text>
+            <Text style={styles.progText}>{modeWord}跳 {speedLv}/{total} 段</Text>
             <View style={styles.speedBars}>
               {Array.from({ length: total }, (_, i) => (
                 <View
@@ -294,7 +293,6 @@ function ContentScreen({ stats, onOpenMap, onSoon }: Props) {
               accessibilityLabel="进入速度段位地图"
             >
               <Text style={styles.enterText}>进入地图</Text>
-              <Text style={styles.enterArrow}>→</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -418,12 +416,11 @@ const styles = StyleSheet.create({
   enter: {
     marginLeft: 'auto',
     backgroundColor: C.white, borderRadius: 999,
-    paddingHorizontal: 12, paddingVertical: 6,
-    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 14, paddingVertical: 6,
+    justifyContent: 'center', alignItems: 'center',
   },
   // 行高 14 而不是 12：10px 中文的自然行高约 14，压到 12 会把字底裁掉
   enterText: { fontSize: 10, lineHeight: 14, fontWeight: '800', color: '#2F6FD0' },
-  enterArrow: { fontSize: 10, lineHeight: 14, fontWeight: '400', color: '#2F6FD0' },
 
   modes: { flexDirection: 'row', gap: 10, marginTop: 6 },
   mode: {
