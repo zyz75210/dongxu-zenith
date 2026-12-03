@@ -2,7 +2,7 @@ import React, { memo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { C } from '../theme';
 import {
-  Schedule, ScheduleType, describeItem, itemProgress,
+  Schedule, ScheduleType, describeItem, hasAnySetDone, itemProgress,
   normalizeScheduleType, resolveItems,
 } from '../data';
 import { timeToMinutes } from '../utils/date';
@@ -96,7 +96,8 @@ function ScheduleCapsule({ item, todayKey, onPress, onToggle, onGoTrain, trained
    * 这条必须排在 overdue / expired 前面：已经动过的那天不该再被标成「超时」，
    * 那等于把用户做过的事一笔抹掉。
    */
-  const partial = !isRest && !item.completed && (progress.done > 0 || !!trained);
+  const partial = !isRest && !item.completed
+    && (progress.done > 0 || hasAnySetDone(items) || !!trained);
 
   const state: PillState = isRest
     ? 'rest'

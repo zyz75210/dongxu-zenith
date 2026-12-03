@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { C, WEEK_DAYS } from '../theme';
-import { Schedule, itemProgress, normalizeScheduleType, resolveItems } from '../data';
+import { Schedule, hasAnySetDone, itemProgress, normalizeScheduleType, resolveItems } from '../data';
 import { dateKeyOf, isFinished, parseDateKey, timeToMinutes, weekdayIndex } from '../utils/date';
 import ScheduleCapsule from '../components/ScheduleCapsule';
 import Collapse from '../components/Collapse';
@@ -389,6 +389,8 @@ function HistoryScreen({
                     const doneCount = dg.items.filter((it) => isFinished(it, todayKey)).length;
                     const allDone = doneCount === dg.items.length;
                     const itemStat = itemProgress(dg.items.flatMap((s) => resolveItems(s)));
+                    // 只做了一组也算这天动过：日程没勾完、项也没练满，但人来了
+                    const anySet = dg.items.some((s) => hasAnySetDone(resolveItems(s)));
                     // 全天都是休息日：说「休息日」比说「全部完成」对得上那天真实的样子
                     const allRest = dg.items.every(
                       (it) => normalizeScheduleType(it.type) === 'rest',
@@ -398,7 +400,7 @@ function HistoryScreen({
                         ? '休息日'
                         : allDone || (itemStat.total > 0 && itemStat.done === itemStat.total)
                           ? '全部完成'
-                          : itemStat.done > 0 || trainedDays.has(dg.key)
+                          : itemStat.done > 0 || anySet || trainedDays.has(dg.key)
                             ? '完成了一部分'
                             : `勾上 0/${itemStat.total}`
                     }`;
@@ -434,7 +436,7 @@ function HistoryScreen({
                                         ? C.typeDot.rest
                                         : (
                                           isFinished(it, todayKey)
-                                          || itemProgress(resolveItems(it)).done > 0
+                                          || hasAnySetDone(resolveItems(it))
                                           || trainedDays.has(dg.key)
                                         ) ? C.typeDot.train : '#D9DEE7',
                                     },

@@ -226,6 +226,17 @@ export function itemProgress(items: TrainingItem[]): {
 }
 
 /**
+ * 清单里有没有任何进度：任意一项练过至少一组。
+ *
+ * 和 itemProgress 差在粒度上：那个要求「整项练满」才算完成一项，
+ * 这个只要动过一组就算。一项 3 组只做了 1 组 —— 人确实来过、也确实练了，
+ * 不能因为没做满就说这天什么都没发生。
+ */
+export function hasAnySetDone(items: TrainingItem[]): boolean {
+  return items.some((it) => it.doneSets > 0);
+}
+
+/**
  * 一项的进度副标题：`1/3 组 · 组间休息 30 秒`。
  *
  * 只有一组时返回空串 —— 「1/1 组」对用户没有任何信息量，还平白多出一个

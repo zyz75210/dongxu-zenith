@@ -7,7 +7,7 @@ import {
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { C, WEEK_DAYS } from '../theme';
-import { Schedule, ScheduleType, ItemType, ITEM_NAME, itemProgress, normalizeScheduleType, resolveItems } from '../data';
+import { Schedule, ScheduleType, ItemType, ITEM_NAME, hasAnySetDone, itemProgress, normalizeScheduleType, resolveItems } from '../data';
 import {
   buildMonthCells, Cell, completedStreak, dateKey, dateKeyOf, isFinished, parseDateInput, sameDay,
   timeToMinutes, weekdayIndex,
@@ -867,6 +867,17 @@ function CalendarScreen({
     trainedDays.forEach((d) => {
       if (d <= todayKey) activeDates.add(d);
     });
+    /*
+     * 再补一道：清单里有任何进度也算这天练过。
+     *
+     * 连击的唯一标准是「当天有没有练」，不看完成率、不看日程勾没勾。
+     * 一项 3 组只做了 1 组（itemProgress 会算成「这项没完成」），
+     * 但人确实来过 —— 只按整项算会让这种日子把连击断掉。
+     */
+    for (const s of schedules) {
+      if (s.date > todayKey) continue;
+      if (hasAnySetDone(resolveItems(s))) activeDates.add(s.date);
+    }
     const streak = completedStreak([...activeDates]);
     // 月前缀用 dateKey 生成，省掉手写补零：'2026-11'
     const monthPrefix = dateKey(sel.y, sel.m, 1).slice(0, 7);
@@ -992,6 +1003,12 @@ function CalendarScreen({
      * 按条数算会把「练了一半」误判成「没练」，这正是用户最早反馈的那一幕。
      */
     const itemStat = itemProgress(trainList.flatMap((s) => resolveItems(s)));
+    /*
+     * 有没有「练过一点」：任意一项动过至少一组。
+     * 单独算这个是因为 itemStat 只统计练满的项 —— 3 组做了 1 组，
+     * 在 itemStat 里仍是 0 项完成，但人确实来过，得算进「完成了一部分」。
+     */
+    const anySet = trainList.some((s) => hasAnySetDone(resolveItems(s)));
 
     // 未来：还没发生，只陈述排了几条，不做任何评价
     if (statsBar.isFutureDay) {
@@ -1046,7 +1063,7 @@ function CalendarScreen({
        *
        * 数字必须就地生成（含当天真实项数），否则会写成写死的示例值。
        */
-      if (itemStat.done > 0 || trainedDays.has(dayKey)) {
+      if (itemStat.done > 0 || anySet || trainedDays.has(dayKey)) {
         return {
           icon: 'checkmark-circle-outline', color: C.halfUp,
           text: '完成了一部分',
@@ -1072,7 +1089,7 @@ function CalendarScreen({
      * 或者有有效训练记录。只认第一条会把「两项做完 1 项」判成没动，
      * 火焰灭着、人其实练过了。
      */
-    if (doneCount > 0 || itemStat.done > 0 || trainedToday) {
+    if (doneCount > 0 || itemStat.done > 0 || anySet || trainedToday) {
       // 只有"今天光有休息日程、也没真练"才算纯休息日；真练过就不能说「该歇就歇」
       const restOnlyToday = trainTotal === 0 && total > 0 && !trainedToday;
       return {

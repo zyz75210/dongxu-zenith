@@ -5,7 +5,7 @@ import {
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { C, WEEK_DAYS } from '../theme';
 import {
-  Schedule, TrainingItem, canTrainItem, describeItem, isItemDone,
+  Schedule, TrainingItem, canTrainItem, describeItem, hasAnySetDone, isItemDone,
   itemProgress, itemSetText, normalizeScheduleType, resolveItems,
 } from '../data';
 import { dateKeyOf, isFinished, parseDateKey, timeToMinutes, weekdayIndex } from '../utils/date';
@@ -113,7 +113,8 @@ function DetailScreen({
   const isFuture = item.date > todayKey;
   // 休息日不需要勾选，日期到了就算完成 —— 统一走 isFinished
   // 「做了一部分」不按超时处理：已经动过就不该给红色感叹号，那会把做过的事抹掉
-  const partial = !isRest && !item.completed && (progress.done > 0 || !!trained);
+  const partial = !isRest && !item.completed
+    && (progress.done > 0 || hasAnySetDone(items) || !!trained);
   const state: CompletionState = isFinished(item, todayKey)
     ? 'done'
     : partial
