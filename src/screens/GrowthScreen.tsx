@@ -1,4 +1,4 @@
-import React, { memo } from 'react';
+import React, { memo, useMemo } from 'react';
 import {
   ScrollView, StyleSheet, Text, TouchableOpacity, View,
 } from 'react-native';
@@ -6,27 +6,41 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import HeaderCircle from '../components/HeaderCircle';
 import { C } from '../theme';
+import { pinSummary } from '../growth';
+import type { Totals } from '../totals';
+import type { Workout } from '../workout';
 
 /**
  * 积累页 · 运动置顶版
  *
- * 版式规则（全页只有两种尺寸，别再引入第三种）：
- *   大板块 wide  -> 通栏，与小板块等高（HEIGHT）
- *   小板块 small -> 半栏，两个并排 = 一个大板块
- * 高度统一由 HEIGHT 决定，卡片内容靠 marginTop:'auto' 撑开，
- * 所以加内容时只会更挤不会变高 —— 高度一乱，整页节奏就散了。
+ * 版式规则（除置顶卡外只有两种尺寸，别再引入第三种）：
+ *   置顶卡        通栏，最高（PIN_H），是整页的视觉中心
+ *   大板块 wide  通栏，与小板块等高（HEIGHT）
+ *   小板块 small 半栏，两个并排 = 一个大板块
  *
- * 这一版所有入口都还没接（按需求只做样子）：
- * 卡片、编辑、三点都只给一句提示，不跳页。等运行逻辑定下来再逐个接。
+ * 置顶卡已接真实数据（累计跳绳 / 时长 / 次数 / 天数 + 近 14 天柱状图）；
+ * 下面「我的组件」那几张仍是设计稿示意值，接入排在下一轮。
  */
 
 type Props = {
+  /** 累计数据：置顶卡的四项全部来自它 */
+  totals: Totals;
+  /** 训练记录：只用来画「近 14 天每日个数」那 14 根柱子 */
+  workouts: Workout[];
   /** 统一提示：这一版的入口都还没接，点哪里都走这里 */
   onSoon: (label: string) => void;
 };
 
-/** 全页唯一高度：大板块 / 小板块 / 置顶卡三者等高 */
+/** 全页唯一高度：大板块 / 小板块等高 */
 const HEIGHT = 150;
+/**
+ * 置顶卡单独高一点（192）。
+ *
+ * 它要装四件事：累计跳绳（主数字）、时长/次数/天数三列、14 根柱 + 说明，
+ * 150 塞不下 —— 硬压会把主数字挤到和副信息一样大，反而没了重点。
+ * 实测内容占 176，留 16 的余量给安卓字体 padding，柱状图那行用 marginTop:auto 贴底。
+ */
+const PIN_H = 192;
 /** 卡片间距，也是两栏之间的缝 */
 const GAP = 10;
 
@@ -54,18 +68,16 @@ type Widget = {
 };
 
 /**
- * 置顶卡
- * 设计稿里的数字都是示意值 —— 真实数据要等「运动记录」那条链路定下来再接，
- * 现在填死是为了把版式的呼吸感做出来，不要当成真实数据用。
+ * 「今日运动数据」卡暂时还是设计稿里的示意值 —— 步数 / 卡路里在本地没有数据源，
+ * 按说明书这两项也不该占首页，等下一轮把这张卡整体换成「今日 / 昨日 / 本周日均」。
+ * 置顶卡已经接真数据，这里不动结构，避免这轮改一半。
  */
-const SPORT = {
+const SPORT_PLACEHOLDER = {
   stats: [
     { n: '8,420', u: '步' },
     { n: '326', u: '千卡' },
     { n: '42', u: '分钟' },
   ],
-  // 14 根柱子：前 4 根压暗当作「上一段」，后面才是今天
-  spark: [38, 58, 46, 72, 55, 84, 62, 90, 66, 78, 58, 88, 70, 96],
 };
 
 /**
@@ -92,7 +104,7 @@ const WIDGETS: Widget[] = [
     icon: 'run',
     size: 'wide',
     desc: '步数 · 消耗 · 时长，来自你的运动记录',
-    stats: SPORT.stats,
+    stats: SPORT_PLACEHOLDER.stats,
     meta: (<>其中<Text style={HI}>跳绳 42%</Text> · 比昨天多 1,120 步</>),
     pct: 84,
   },
@@ -138,7 +150,14 @@ const WIDGETS: Widget[] = [
   },
 ];
 
-function GrowthScreen({ onSoon }: Props) {
+function GrowthScreen({ totals, workouts, onSoon }: Props) {
+  /*
+   * 置顶卡的数字全部现算：累计数据来自 totals（删记录不缩水的那一份），
+   * 14 根柱来自训练记录（近 14 天每日个数）。
+   * useMemo 依赖这两份数据，练完一次回来数字和柱子会一起更新。
+   */
+  const pin = useMemo(() => pinSummary(workouts, totals), [workouts, totals]);
+
   return (
     <ScrollView
       style={styles.screen}
@@ -173,6 +192,11 @@ function GrowthScreen({ onSoon }: Props) {
       <TouchableOpacity
         activeOpacity={0.94}
         onPress={() => onSoon('「我的运动」详情页')}
+        accessibilityRole="button"
+        accessibilityLabel={
+          `我的运动，累计跳绳 ${pin.totalJumps} 个，`
+          + `累计训练 ${pin.sessions} 次、${pin.days} 天`
+        }
       >
         <View style={styles.pinWrap}>
           <View style={styles.pin}>
@@ -194,35 +218,48 @@ function GrowthScreen({ onSoon }: Props) {
 
             <View style={styles.pinTop}>
               <View style={styles.pinIco}>
-                <MaterialCommunityIcons name="run" size={21} color="#FFFFFF" />
+                <MaterialCommunityIcons name="run" size={19} color="#FFFFFF" />
               </View>
-              <View>
-                <Text style={styles.pinCap}>DAILY SPORT · 今日运动</Text>
+              <View style={styles.pinHeadText}>
+                <Text style={styles.pinCap}>累计跳绳 · 全部记录</Text>
                 <Text style={styles.pinName}>我的运动</Text>
               </View>
             </View>
 
-            <View style={styles.pinStats}>
-              {SPORT.stats.map((s) => (
-                <View key={s.u} style={styles.ps}>
-                  <Text style={styles.psNum}>{s.n}</Text>
-                  <Text style={styles.psUnit}>{s.u}</Text>
-                </View>
-              ))}
+            {/* 主数字：累计跳绳次数，全页最醒目的一个数（说明已在上面那行小字里） */}
+            <View style={styles.heroRow}>
+              <Text style={styles.heroNum} numberOfLines={1} adjustsFontSizeToFit>
+                {pin.totalJumps}
+              </Text>
+              <Text style={styles.heroUnit}>个</Text>
             </View>
 
-            <View style={styles.spark}>
-              {SPORT.spark.map((h, i) => (
-                <View
-                  key={i}
-                  style={[
-                    styles.sparkBar,
-                    { height: `${h}%` },
-                    // 前 4 根压暗：读起来是「之前」与「今天」的对比，不是满屏等亮
-                    { backgroundColor: i < 4 ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.55)' },
-                  ]}
-                />
-              ))}
+            {/* 三项副指标：和主数字同一份真实数据，不另外造 */}
+            <View style={styles.pinStats}>
+              <PinStat label="训练时长" n={pin.duration.num} u={pin.duration.unit} />
+              <PinStat label="训练次数" n={String(pin.sessions)} u="次" />
+              <PinStat label="运动天数" n={String(pin.days)} u="天" />
+            </View>
+
+            {/*
+              14 根柱：近 14 天每日跳绳个数，最后一根是今天。
+              左侧小字说明这根柱状图表示什么 —— 没有说明的话，
+              14 根高低不一的柱子很容易被当成"成绩波动"或"卡路里"。
+            */}
+            <View style={styles.sparkRow}>
+              <Text style={styles.sparkCap}>近 14 天{'\n'}每日个数</Text>
+              <View style={styles.spark}>
+                {pin.bars.map((h, i) => (
+                  <View
+                    key={i}
+                    style={[
+                      styles.sparkBar,
+                      { height: `${h}%` },
+                      i === pin.bars.length - 1 ? styles.sparkBarToday : null,
+                    ]}
+                  />
+                ))}
+              </View>
             </View>
           </View>
         </View>
@@ -249,6 +286,20 @@ function GrowthScreen({ onSoon }: Props) {
         ))}
       </View>
     </ScrollView>
+  );
+}
+
+/** 置顶卡的一列副指标：上面小字标签，下面数字 + 单位 */
+function PinStat({ label, n, u }: { label: string; n: string; u: string }) {
+  return (
+    <View style={styles.ps}>
+      <Text style={styles.psLabel}>{label}</Text>
+      <View style={styles.psValueRow}>
+        {/* 长数字（比如 128.5 小时）先缩字号，不换行挤出卡片 */}
+        <Text style={styles.psNum} numberOfLines={1} adjustsFontSizeToFit>{n}</Text>
+        <Text style={styles.psUnit}>{u}</Text>
+      </View>
+    </View>
   );
 }
 
@@ -389,9 +440,9 @@ const styles = StyleSheet.create({
     marginBottom: GAP,
   },
   pin: {
-    height: HEIGHT,
+    height: PIN_H,
     borderRadius: 26,
-    paddingTop: 16, paddingHorizontal: 18, paddingBottom: 14,
+    paddingTop: 15, paddingHorizontal: 18, paddingBottom: 13,
     overflow: 'hidden',
     backgroundColor: '#1E539C',
   },
@@ -407,25 +458,62 @@ const styles = StyleSheet.create({
     right: 26, bottom: -58,
   },
 
-  pinTop: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  pinTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  pinHeadText: { flex: 1 },
   pinIco: {
-    width: 40, height: 40, borderRadius: 13,
+    width: 34, height: 34, borderRadius: 11,
     backgroundColor: 'rgba(255,255,255,0.18)',
     alignItems: 'center', justifyContent: 'center',
   },
-  pinCap: { fontSize: 8.5, letterSpacing: 1.6, color: 'rgba(255,255,255,0.8)', fontWeight: '800' },
-  pinName: { fontSize: 16, color: '#FFFFFF', fontWeight: '800', letterSpacing: 0.3, marginTop: 3 },
+  pinCap: { fontSize: 8, letterSpacing: 1.4, color: 'rgba(255,255,255,0.78)', fontWeight: '800' },
+  pinName: { fontSize: 15, color: '#FFFFFF', fontWeight: '800', letterSpacing: 0.3, marginTop: 2 },
 
-  pinStats: { flexDirection: 'row', gap: 16, marginTop: 13 },
-  ps: { flexDirection: 'row', alignItems: 'baseline', gap: 2 },
-  psNum: { fontSize: 17, color: '#FFFFFF', fontWeight: '800', letterSpacing: -0.3 },
-  psUnit: { fontSize: 10, color: 'rgba(255,255,255,0.82)' },
-
-  spark: {
-    flexDirection: 'row', alignItems: 'flex-end', gap: 2,
-    height: 30, marginTop: 'auto',
+  /* 主数字：累计跳绳次数 */
+  heroRow: {
+    flexDirection: 'row', alignItems: 'flex-end',
+    marginTop: 6,
   },
-  sparkBar: { flex: 1, borderTopLeftRadius: 3, borderTopRightRadius: 3 },
+  heroNum: {
+    fontSize: 36, lineHeight: 42, color: '#FFFFFF', fontWeight: '800',
+    letterSpacing: -1.2, fontVariant: ['tabular-nums'], flexShrink: 1,
+  },
+  heroUnit: {
+    fontSize: 12, color: 'rgba(255,255,255,0.9)',
+    fontWeight: '700', marginLeft: 4, marginBottom: 6,
+  },
+
+  /* 三列副指标 */
+  pinStats: { flexDirection: 'row', marginTop: 8 },
+  ps: { flex: 1 },
+  psLabel: { fontSize: 8.5, color: 'rgba(255,255,255,0.66)' },
+  psValueRow: {
+    flexDirection: 'row', alignItems: 'baseline', gap: 2, marginTop: 2,
+  },
+  psNum: {
+    fontSize: 14, lineHeight: 18, color: '#FFFFFF', fontWeight: '800',
+    letterSpacing: -0.2, fontVariant: ['tabular-nums'],
+  },
+  psUnit: { fontSize: 9, color: 'rgba(255,255,255,0.76)' },
+
+  /* 14 根柱 + 左侧说明 */
+  sparkRow: {
+    flexDirection: 'row', alignItems: 'flex-end', gap: 8,
+    marginTop: 'auto',
+  },
+  sparkCap: {
+    width: 54, fontSize: 8, lineHeight: 11,
+    color: 'rgba(255,255,255,0.6)',
+  },
+  spark: {
+    flex: 1, flexDirection: 'row', alignItems: 'flex-end', gap: 2,
+    height: 26,
+  },
+  sparkBar: {
+    flex: 1, backgroundColor: 'rgba(255,255,255,0.42)',
+    borderTopLeftRadius: 3, borderTopRightRadius: 3,
+  },
+  /** 今天那根点亮，其余压到 42%，读起来是"今天在哪" */
+  sparkBarToday: { backgroundColor: '#FFFFFF' },
 
   sechead: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',

@@ -45,7 +45,7 @@ import {
 } from './src/workout';
 import {
   EMPTY_TOTALS, applyWorkout, isEffectiveWorkout, loadTotals, markDayActive, migrateTotals,
-  saveTotals, type Totals,
+  saveTotals, unmarkDayActive, type Totals,
 } from './src/totals';
 import ContentScreen from './src/screens/ContentScreen';
 import GrowthScreen from './src/screens/GrowthScreen';
@@ -660,6 +660,14 @@ export default function App() {
     }
   }, [restoreRemoved, showUndoToast]);
 
+  /**
+   * 训练记录的最新快照。
+   *
+   * toggleComplete 声明在 workouts state 之前（导航、日程那块比训练数据早），
+   * 直接引用会踩 TDZ，所以用 ref 兜一层；赋值在 workouts 声明之后同步执行。
+   */
+  const workoutsRef = useRef<Workout[]>([]);
+
   // 完成 / 取消完成：只翻转这一条，其他不动
   const toggleComplete = useCallback((id: string) => {
     const cur = latest.current.schedules.find((s) => s.id === id);
@@ -667,6 +675,7 @@ export default function App() {
     if (!cur || normalizeScheduleType(cur.type) === 'rest') return;
     // 只在"未完成 → 完成"这一下给触感，取消完成不震（避免噪音）
     const nextDone = !cur.completed;
+    const todayKey = dateKeyOf(new Date());
     if (nextDone) {
       completeTick();
       /*
@@ -674,12 +683,37 @@ export default function App() {
        *
        * 这是天数的第二个入口：只排了计划、手动勾掉完成、根本没进训练页，
        * 那天照样该算 —— 之前天数只认成绩记录，这类日子全漏了。
-       * 取消完成不会把它撤掉：累计是"发生过就留着"。
        * 未来日程就算被勾了也不算 —— 那天还没到，不可能运动过。
        */
-      if (cur.date <= dateKeyOf(new Date())) {
+      if (cur.date <= todayKey) {
         setTotals((prev) => {
           const next = markDayActive(prev, cur.date);
+          if (next !== prev) void saveTotals(next);
+          return next;
+        });
+      }
+    } else {
+      /*
+       * 取消完成 → 撤销这一天（用户明确要求可撤回）。
+       *
+       * 但只在那天"没有任何其他运动凭证"时才撤：
+       *   · 同一天还有别的已完成训练日程 → 这天照样运动过
+       *   · 同一天还有有效成绩记录（跳过 1 个以上）→ 那是真练了，勾错了也不该抹掉
+       * 两条都不成立才把这一天从累计里去掉。
+       */
+      const day = cur.date;
+      const stillDone = latest.current.schedules.some(
+        (s) => s.id !== cur.id
+          && s.date === day
+          && normalizeScheduleType(s.type) !== 'rest'
+          && s.completed === true,
+      );
+      const hasWork = workoutsRef.current.some(
+        (w) => isEffectiveWorkout(w) && dateKeyOf(new Date(w.at)) === day,
+      );
+      if (!stillDone && !hasWork) {
+        setTotals((prev) => {
+          const next = unmarkDayActive(prev, day);
           if (next !== prev) void saveTotals(next);
           return next;
         });
@@ -793,6 +827,8 @@ export default function App() {
    * （一条重复日程有 365 个实例），所以成绩自带日期和名称自成一条。
    */
   const [workouts, setWorkouts] = useState<Workout[]>([]);
+  // 给上面的 toggleComplete 提供最新记录（它声明得比这里早，不能直接读 state）
+  workoutsRef.current = workouts;
   /**
    * 累计数据：历史总个数 + 两个标准档位的最高成绩。
    *
@@ -1237,7 +1273,7 @@ export default function App() {
               />
             ) : k === 'growth' ? (
               // 积累页：置顶运动卡 + 等高组件网格。这一版入口全部未接，只给提示
-              <GrowthScreen onSoon={pressSoon} />
+              <GrowthScreen totals={totals} workouts={workouts} onSoon={pressSoon} />
             ) : (
               <FeatureScreen
                 title={featureConfig[k].title}

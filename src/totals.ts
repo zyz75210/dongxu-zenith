@@ -162,6 +162,21 @@ export function markDayActive(t: Totals, day: string): Totals {
 }
 
 /**
+ * 撤销某一天。
+ *
+ * 只在「取消勾选日程」时用，而且调用方必须先确认：那天既没有别的已完成训练日程、
+ * 也没有有效成绩记录 —— 否则会把真练过的一天抹掉。
+ */
+export function unmarkDayActive(t: Totals, day: string): Totals {
+  if (!day || !t.activeDayKeys.includes(day)) return t;
+  return {
+    ...t,
+    activeDayKeys: t.activeDayKeys.filter((d) => d !== day),
+    activeDays: Math.max(0, t.activeDays - 1),
+  };
+}
+
+/**
  * 这次训练算不算「标准档位」，算的话属于哪一个。
  *
  * 口径和 `computeStats` 里的最高成绩评选保持一致：
