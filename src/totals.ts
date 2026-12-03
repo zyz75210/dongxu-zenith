@@ -22,7 +22,11 @@ import { dateKeyOf } from './utils/date';
  *   totalJumps     所有模式的个数相加（花样跳、自由跳也算跳了）
  *   totalSessions  只算「定时跳 + 定数跳」——这两个是有成绩的正式训练
  *   totalDuration  同上，只累加这两种模式的实际用时（秒），不用计划时长
- *   activeDays     有任意训练记录的天数，按自然日去重（休息日不算运动）
+ *   activeDays     有**有效训练记录**的天数，按自然日去重（休息日不算运动）
+ *
+ * 「有效」= 至少跳了 1 个（见 isEffectiveWorkout）：0 个的记录既不算次数，
+ * 也不算运动天数 —— 点进去又退出来不代表那天运动过。
+ * 注意这里不参考日程是否打勾：真练了但忘了打勾，那天照样算运动。
  *
  * 天数不能拿训练记录的日期数直接算 —— 记录只留最近 300 条，
  * 所以这里存一个 activeDays 计数 + lastActiveDay 去重键，同一天练两次只加一天。
@@ -89,6 +93,20 @@ export function isCountedMode(mode: Workout['mode']): boolean {
 }
 
 /**
+ * 这次训练算不算「真的练了」——0 个一律不算。
+ *
+ * 会出 0 个的情况：点进训练页、开始时没站进画面、或者一开局就按了结束。
+ * 这类记录以前也会存下来（结果页的保存按钮没有门槛），于是
+ *   · 累计运动天数 +1 天
+ *   · 累计训练次数 +1 次
+ *   · 带日程进来的还会把清单 +1 组，一条 1 组的计划直接被勾成完成
+ * 这三种都不是"运动过"，所以统一在这里判掉。
+ */
+export function isEffectiveWorkout(w: Workout): boolean {
+  return Math.round(w.count || 0) > 0;
+}
+
+/**
  * 这次训练算不算「标准档位」，算的话属于哪一个。
  *
  * 口径和 `computeStats` 里的最高成绩评选保持一致：
@@ -107,23 +125,25 @@ function bestSlotOf(w: Workout): 'alt' | 'tog' | null {
 /** 把一条训练记录累加进累计数据（返回新对象，不改入参） */
 export function applyWorkout(t: Totals, w: Workout): Totals {
   const day = dateKeyOf(new Date(w.at));
-  const counted = isCountedMode(w.mode);
+  const effective = isEffectiveWorkout(w);
+  // 有成绩、并且真的跳了，才进次数 / 时长 / 运动天数
+  const counts = effective && isCountedMode(w.mode);
 
   const next: Totals = {
     ...t,
     v: TOTALS_VERSION,
     totalJumps: t.totalJumps + Math.max(0, Math.round(w.count || 0)),
     // 实际用时，不是计划时长；duration 老记录偶尔会是 0，按 0 加
-    totalDuration: t.totalDuration + (counted ? Math.max(0, Math.round(w.duration || 0)) : 0),
-    totalSessions: t.totalSessions + (counted ? 1 : 0),
+    totalDuration: t.totalDuration + (counts ? Math.max(0, Math.round(w.duration || 0)) : 0),
+    totalSessions: t.totalSessions + (counts ? 1 : 0),
     // 同一天第二次训练不再加一天：靠 lastActiveDay 去重
-    activeDays: t.activeDays + (day && day !== t.lastActiveDay ? 1 : 0),
-    lastActiveDay: day && day > t.lastActiveDay ? day : t.lastActiveDay,
+    activeDays: t.activeDays + (effective && day && day !== t.lastActiveDay ? 1 : 0),
+    lastActiveDay: effective && day > t.lastActiveDay ? day : t.lastActiveDay,
     bestAlternate30: t.bestAlternate30,
     bestTogether60: t.bestTogether60,
   };
 
-  const slot = bestSlotOf(w);
+  const slot = effective ? bestSlotOf(w) : null;
   if (slot === 'alt') {
     if (!next.bestAlternate30 || w.count > next.bestAlternate30.count) {
       next.bestAlternate30 = { count: Math.round(w.count), at: w.at };
@@ -169,6 +189,9 @@ export function backfillTotals(t: Totals, records: Workout[]): Totals {
   const days = new Set<string>();
 
   for (const w of asc) {
+    // 0 个的废记录不参与天数 / 次数 / 时长，和 applyWorkout 同一口径
+    if (!isEffectiveWorkout(w)) continue;
+
     if (isCountedMode(w.mode)) {
       duration += Math.max(0, Math.round(w.duration || 0));
       sessions += 1;

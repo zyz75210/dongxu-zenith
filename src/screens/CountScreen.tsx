@@ -1330,7 +1330,8 @@ function CountScreen({
 
   /** 结果页保存：把成绩交给 App 落库 */
   const save = useCallback(() => {
-    if (!result) return;
+    // 0 个不落库：见 canSave 的注释
+    if (!result || result.count <= 0) return;
     const w = createWorkout({
       mode,
       jumpStyle,
@@ -1427,6 +1428,15 @@ function CountScreen({
   const avgRate = result && result.duration > 0
     ? Math.round(result.count / (result.duration / 60))
     : 0;
+
+  /**
+   * 0 个不给保存。
+   *
+   * 保存一条 0 个的记录会连带三件事：累计运动天数 +1、累计训练次数 +1、
+   * 带日程进来的还会把清单 +1 组（1 组的计划直接变完成）——
+   * 等于「点进来又退出」也能算打卡成功。这里从源头堵住。
+   */
+  const canSave = !!result && result.count > 0;
 
   /** 左上角关闭：中途退出，不保存成绩 */
   const stop = () => {
@@ -1843,12 +1853,23 @@ function CountScreen({
               <Text style={styles.scoreSlotText}>AI 动作分析 · 评分待开启</Text>
             </View>
 
+            {!canSave ? (
+              <Text style={styles.saveHint}>
+                一个都没记到，这次不保存 · 先跳几次再按结束
+              </Text>
+            ) : null}
+
             <View style={styles.resultBtns}>
               <TouchableOpacity style={styles.againBtn} activeOpacity={0.85} onPress={start}>
                 <Text style={styles.againText}>再跳一次</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.saveBtn} activeOpacity={0.85} onPress={save}>
-                <Text style={styles.saveText}>保存成绩</Text>
+              <TouchableOpacity
+                style={[styles.saveBtn, !canSave && styles.saveBtnOff]}
+                activeOpacity={canSave ? 0.85 : 1}
+                disabled={!canSave}
+                onPress={save}
+              >
+                <Text style={[styles.saveText, !canSave && styles.saveTextOff]}>保存成绩</Text>
               </TouchableOpacity>
             </View>
           </ScrollView>
@@ -2110,7 +2131,14 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
     backgroundColor: C.primary,
   },
+  /** 0 个时的置灰态：仍然占位，但一眼看得出按不动 */
+  saveBtnOff: { backgroundColor: '#DDE5F2' },
   saveText: { fontSize: 14, color: C.white, fontWeight: '600' },
+  saveTextOff: { color: C.gray },
+  saveHint: {
+    fontSize: 11, lineHeight: 16, color: C.sub,
+    textAlign: 'center', marginTop: 2,
+  },
 });
 
 export default memo(CountScreen);

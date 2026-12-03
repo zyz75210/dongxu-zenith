@@ -44,7 +44,8 @@ import {
   loadWorkouts, saveWorkouts, type JumpMode, type Workout,
 } from './src/workout';
 import {
-  EMPTY_TOTALS, applyWorkout, backfillTotals, loadTotals, rebuildTotals, saveTotals, type Totals,
+  EMPTY_TOTALS, applyWorkout, backfillTotals, isEffectiveWorkout, loadTotals, rebuildTotals,
+  saveTotals, type Totals,
 } from './src/totals';
 import ContentScreen from './src/screens/ContentScreen';
 import GrowthScreen from './src/screens/GrowthScreen';
@@ -837,8 +838,11 @@ export default function App() {
      * - 带 itemId（从清单某一项进去的）→ 那一项 doneSets +1，其余不动
      * - 不带 itemId（首页胶囊的快捷入口）→ 落在第一项上，行为跟改造前一致
      * 都是「只加不减」：重复练同一项是加练，不该把已完成又撤销回去。
+     *
+     * 只对「真练了」的记录回写：0 个也 +1 组会把一条 1 组的计划直接勾成完成，
+     * 于是没跳也能算打卡成功 —— 这条路径以前是通的，现在堵在这里。
      */
-    if (w.scheduleId) {
+    if (w.scheduleId && isEffectiveWorkout(w)) {
       const target = w.scheduleId;
       const cur = latest.current.schedules.find((s) => s.id === target);
       if (cur && normalizeScheduleType(cur.type) !== 'rest') {
