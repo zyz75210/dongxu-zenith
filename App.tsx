@@ -195,6 +195,11 @@ export default function App() {
    */
   const [toastAction, setToastAction] = useState<{ label: string; onPress: () => void } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /**
+   * 已经提示过「这次没训练记录」的日期。
+   * 一天只提醒一次：用户要是习惯只打卡不跳，每勾一条弹一次就成了骚扰。
+   */
+  const noWorkHinted = useRef<Set<string>>(new Set());
   const showToast = useCallback((text: string) => {
     setToast(text);
     setToastAction(null);
@@ -763,6 +768,24 @@ export default function App() {
       }
     }
     /*
+     * 只打了勾、当天并没有真的跳 —— 说一句，别让人以为成绩里会多一条。
+     *
+     * 这不是在拦人：勾完成照样算「今天练过」，连击和运动天数都会亮；
+     * 只是「累计跳绳 / 时长 / 次数」只认训练记录，两者是两套数，
+     * 不说清楚，用户进积累页看到累计还是 0 会以为没记上。
+     *
+     * 一天只提示一次（见 noWorkHinted）：习惯只打卡的人不该被反复念。
+     */
+    if (nextDone && cur.date <= todayKey) {
+      const trainedThatDay = workoutsRef.current.some(
+        (w) => isEffectiveWorkout(w) && dateKeyOf(new Date(w.at)) === cur.date,
+      );
+      if (!trainedThatDay && !noWorkHinted.current.has(cur.date)) {
+        noWorkHinted.current.add(cur.date);
+        showToast('完成啦，赞一个 · 没跳就不进成绩单');
+      }
+    }
+    /*
      * 走 setAllItemsDone 而不是只翻 completed：
      * 清单里的 doneSets 才是状态源，只改 completed 会出现
      * 「显示已完成，但三项都写着 0/2 组」这种自相矛盾的样子。
@@ -770,7 +793,7 @@ export default function App() {
     setSchedules((list) =>
       list.map((s) => (s.id === id ? setAllItemsDone(s, nextDone) : s)),
     );
-  }, []);
+  }, [showToast]);
 
   /** 长按清单里已完成的一项：撤销一组（减到 0 就回到未开始） */
   const undoSetOf = useCallback((schedule: Schedule, itemId: string) => {
