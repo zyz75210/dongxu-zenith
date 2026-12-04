@@ -428,12 +428,6 @@ function GrowthScreen({ totals, daily, schedules, trainedDays, stats, onSoon, on
       showsVerticalScrollIndicator={false}
       /* 只允许上下滑：横轴不出滚动（子元素一律按容器宽度撑开） */
       horizontal={false}
-      /*
-       * 编辑模式下禁用滚动：拖柄上下拖拽和 ScrollView 滚动是同一根手指的
-       * 上下手势，不关掉滚动会被 ScrollView 抢走，拖拽永远拉不动。
-       * 编辑模式内容不多，一屏放得下，关掉滚动不影响浏览。
-       */
-      scrollEnabled={!editing}
     >
       <View style={styles.header}>
         <View style={styles.headText}>
@@ -597,7 +591,7 @@ function GrowthScreen({ totals, daily, schedules, trainedDays, stats, onSoon, on
 
               {editing ? (
                 <View style={styles.ctrl}>
-                  {/* 拖柄：按住拖动排序 */}
+                  {/* 拖柄：按住 250ms 浮起进入拖拽，再上下拖到目标位置（松手落位） */}
                   <View style={styles.handleWrap} {...dh.panHandlers}>
                     <Ionicons name="reorder-three" size={18} color="#2F6FD0" />
                   </View>
