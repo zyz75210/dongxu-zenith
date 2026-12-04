@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AppState, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, { Circle } from 'react-native-svg';
 import { C } from '../theme';
@@ -62,7 +62,23 @@ type Props = {
 function ReportScreen({
   schedules, trainedDays = NO_DAYS, visible, initialDate, onBack,
 }: Props) {
-  const today = useMemo(() => new Date(), []);
+  /*
+   * 和首页一样：「今天」不能冻结在挂载那一刻。
+   * 夜里打开报告页、过了零点还按昨天算区间，本周/本月的边界就错一天。
+   * 每分钟 + 回到前台各查一次，同一天内返回原对象不触发重渲染。
+   */
+  const [today, setToday] = useState(() => new Date());
+  useEffect(() => {
+    const sync = () => {
+      const now = new Date();
+      setToday((prev) => (dateKeyOf(prev) === dateKeyOf(now) ? prev : now));
+    };
+    const timer = setInterval(sync, 60 * 1000);
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') sync();
+    });
+    return () => { clearInterval(timer); sub.remove(); };
+  }, []);
   const todayKey = dateKeyOf(today);
 
   const [scope, setScope] = useState<Scope>('week');
@@ -96,13 +112,18 @@ function ReportScreen({
   const startKey = scope === 'week' ? week.startKey : monthStart;
   const rawEndKey = scope === 'week' ? week.endKey : monthEnd;
   /*
-   * 未来部分不进统计。
-   * 本周期还没过完时（比如周三看本周），分母只能到今天；
-   * 整段都在未来时把区间收成一个点，得到 0 而不是负数。
+   * 两个区间口径不同，这是故意的：
+   *
+   *   week  → **整周**（周一到周日）。本周排了几次训练就该有几次分母，
+   *           周六看「本周」不会因为周日还没到而少算一次。
+   *           整周都在未来时把区间收成一个点，得到 0 而不是负数。
+   *   month → 只算到今天。月度报告的分母是一整个月的计划，
+   *           月初把它全算进去，完成率会被未来三周稀释成个位数 ——
+   *           那正是这轮之前被吐槽的「完成率被稀释」。
    */
-  const endKey = rawEndKey > todayKey
-    ? (startKey > todayKey ? startKey : todayKey)
-    : rawEndKey;
+  const endKey = scope === 'week'
+    ? (startKey > todayKey ? startKey : rawEndKey)
+    : (rawEndKey > todayKey ? (startKey > todayKey ? startKey : todayKey) : rawEndKey);
 
   const exec = useMemo(
     () => executionInRange(schedules, trainedDays, startKey, endKey),

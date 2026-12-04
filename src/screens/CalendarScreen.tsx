@@ -2,7 +2,7 @@ import React, {
   memo, useCallback, useEffect, useMemo, useRef, useState,
 } from 'react';
 import {
-  Animated, Dimensions, Easing, Image, Keyboard, PanResponder, ScrollView, StyleSheet,
+  Animated, AppState, Dimensions, Easing, Image, Keyboard, PanResponder, ScrollView, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -540,7 +540,28 @@ function CalendarScreen({
   onOpenSettings, schedules, initialDate, onToggleComplete, avatar,
   onGoTrain, onAddAt, onOpenReport, onAddQuick, onFrost, trainedDays = NO_DAYS,
 }: Props) {
-  const today = useMemo(() => new Date(), []);
+  /*
+   * 「今天」必须是会走的。
+   *
+   * 原来写 useMemo(() => new Date(), [])，日期冻结在挂载那一刻：
+   * 晚上 11 点打开、过了零点还停在昨天 —— 日历高亮昨天、连「本周」都跟着算错，
+   * 只有重启 App 才会对。现在每分钟查一次、每次回到前台查一次，跨天立即翻页。
+   * 同一天内 setToday 直接返回原对象，不会引起多余重渲染。
+   */
+  const [today, setToday] = useState(() => new Date());
+  useEffect(() => {
+    const sync = () => {
+      const now = new Date();
+      const k = (d: Date) => dateKey(d.getFullYear(), d.getMonth(), d.getDate());
+      setToday((prev) => (k(prev) === k(now) ? prev : now));
+    };
+    const timer = setInterval(sync, 60 * 1000);
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') sync();
+    });
+    return () => { clearInterval(timer); sub.remove(); };
+  }, []);
+
   // 长按新建：用 ref 中转，保持 pressDayLong 的 useCallback 引用稳定
   const addAtRef = useRef(onAddAt);
   addAtRef.current = onAddAt;
@@ -552,6 +573,28 @@ function CalendarScreen({
 
   const [view, setView] = useState({ y: initDate.y, m: initDate.m });
   const [sel, setSel] = useState(initDate);
+
+  /**
+   * 跨天时把「停在昨天」的选择推到新的一天。
+   *
+   * 只推原来正停在「旧今天」的情况：用户主动翻到别的日子（回看上周、看计划），
+   * 零点一到就把他弹回来是很粗暴的。月份视图同理，只在还停在旧月份时跟着走。
+   */
+  const prevTodayKey = useRef(
+    dateKey(today.getFullYear(), today.getMonth(), today.getDate()),
+  );
+  useEffect(() => {
+    const cur = dateKey(today.getFullYear(), today.getMonth(), today.getDate());
+    const old = prevTodayKey.current;
+    if (cur === old) return;
+    prevTodayKey.current = cur;
+    setSel((s) => (dateKey(s.y, s.m, s.d) === old
+      ? { y: today.getFullYear(), m: today.getMonth(), d: today.getDate() }
+      : s));
+    setView((v) => (v.y === today.getFullYear() && v.m === today.getMonth()
+      ? v
+      : { y: today.getFullYear(), m: today.getMonth() }));
+  }, [today]);
 
   /* ---------------- 按日期搜索（只用来跳到那一天，不是内容搜索） ---------------- */
   const [searching, setSearching] = useState(false);
@@ -863,22 +906,23 @@ function CalendarScreen({
      * 已完成日程 ∪ 有效记录 ∪ 清单里有组进度的日子，两边页面共用同一份实现。
      */
     const streak = trainingStreak(schedules, trainedDays, todayKey);
-    const { startKey: weekStart, endKey: weekEndRaw } = weekRangeOf(selDate);
+    const { startKey: weekStart, endKey: weekEnd } = weekRangeOf(selDate);
     /**
-     * 统计区间只到今天：本周还没过完时（比如周三），周四到周日的计划不能进分母，
-     * 否则每周一打开都是「0/6」，像是欠了一整周。
-     * 整周都在未来时区间自然为空（start > end），落到右下的「已排 N 条」分支。
+     * 分母 = **整周计划**（周一到周日），不再裁到今天。
+     *
+     * 裁到今天的后果：周六晚上看本周，周日的训练不在分母里 ——
+     * 本周明明排了两次训练，数据条写「0/1」，看着就是数据错了；
+     * 而且过了零点分母会自己涨一次，比错更难解释。
+     * 整周做分母之后，周一「0/16」读作「这周要练 16 组」，是计划不是欠债。
      */
-    const weekEnd = weekEndRaw > todayKey ? todayKey : weekEndRaw;
-    /*
-     * 完成数按**组**算，和积累页「本周执行」、报告页环形同一个函数。
-     * 为什么不用「日程条数」：一条日程里两项、做完一项在条口径里是 0%，
-     * 而首页这个分数点进去就是报告页，两处必须能对上。
-     */
-    const exec = executionInRange(schedules, trainedDays, weekStart, weekEnd);
-    const weekAll = schedules.filter((s) => s.date >= weekStart && s.date <= weekEndRaw);
-    const weekDue = weekAll.filter((s) => s.date <= todayKey);
-    const weekRest = weekDue.filter((s) => !isTraining(s)).length;
+    const isFutureWeek = weekStart > todayKey;
+    const exec = isFutureWeek
+      // 整周都在未来：还没开始，不能给 0% 这种"没做到"的暗示
+      ? { rate: 0, doneSets: 0, totalSets: 0, activeDays: 0, hasPlan: false }
+      : executionInRange(schedules, trainedDays, weekStart, weekEnd);
+    const weekAll = schedules.filter((s) => s.date >= weekStart && s.date <= weekEnd);
+    // 休息天数也按整周算：说「本周休息 3 天」时，用户想的是这一周排了几天休息
+    const weekRest = weekAll.filter((s) => !isTraining(s)).length;
     /**
      * 距离「最近一次动」过了几天：用来区分「第一次来」和「断了很久又回来」。
      * 只看今天之前的记录（今天的安排还没完成，不算动过）。
@@ -900,7 +944,7 @@ function CalendarScreen({
       /** 这一周一共排了几条（含未来的天）：未来那一周没有"已完成"可谈，只能报计划数 */
       weekPlanned: weekAll.length,
       /** 整周都在未来：右侧不该说「还空着」，更不该让人「排一条」 */
-      weekIsFuture: weekStart > todayKey,
+      weekIsFuture: isFutureWeek,
       daysSinceActive,
       /** 选中的周是不是「今天所在的周」：决定右边说「本周」还是「当周」 */
       isThisWeek: weekStart <= todayKey && todayKey <= weekEnd,
@@ -1648,19 +1692,18 @@ function CalendarScreen({
                 />
               </TouchableOpacity>
             ) : statsBar.weekTotal === 0 ? (
-              // 这一周没有已到期的训练：先看有没有排休息（排了就不是「没安排」）
-              statsBar.weekRest > 0 ? (
-                <Text style={styles.statsEmpty}>
-                  {`${statsBar.isThisWeek ? '本周' : '当周'}休息 ${statsBar.weekRest} 天`}
-                </Text>
-              ) : statsBar.weekIsFuture && statsBar.weekPlanned > 0 ? (
-                /*
-                  整周都在未来。原来这里会落到「排一条，点亮今天」——
-                  那天明明已经排了三条，却说没人安排，点进去还会重复新建。
-                  未来那一周没有"完成"可谈，就只报计划数。
-                */
+              /*
+                整周都在未来：先说「已经排了几条」。
+                这一支必须排在「休息 N 天」前面 —— 休息天数现在也按整周算，
+                否则排了两天的未来周会被说成「当周休息 2 天」，把已排的训练盖掉。
+              */
+              statsBar.weekIsFuture && statsBar.weekPlanned > 0 ? (
                 <Text style={styles.statsEmpty}>
                   {`已排 ${statsBar.weekPlanned} 条`}
+                </Text>
+              ) : statsBar.weekRest > 0 ? (
+                <Text style={styles.statsEmpty}>
+                  {`${statsBar.isThisWeek ? '本周' : '当周'}休息 ${statsBar.weekRest} 天`}
                 </Text>
               ) : statsBar.isThisWeek ? (
                 /*

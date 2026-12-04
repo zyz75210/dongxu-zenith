@@ -168,20 +168,21 @@ export function weekRangeOf(base: Date): { startKey: string; endKey: string } {
  * 按项算是 50%，按组算是 33%。只有按组才能回答「计划里每一组我都做了吗」，
  * 而且用户能对着清单直接数出来，不用换算。
  *
- * ## 为什么只算「到今天为止」的计划
- * 周三就把周四到周日的计划算进分母，周一永远显示 14% ——
- * 那不是执行率，是日历走了多少。执行率的分子分母必须都来自「已经到期的计划」。
+ * ## 分母 = 整周计划（2026-12-05 改）
+ * 原来只算「到今天为止」。结果是周六晚上看「本周」时，周日的训练不进分母：
+ * 这一周明明排了两次训练，数据条却写「0/1」，用户第一反应是数据丢了；
+ * 而且过了零点数字会自己从 2 变成 3，比错还难解释。
+ *
+ * 一周的计划就该拿整周当分母 —— 周一看到「0/16」读作「这周要练 16 组」，
+ * 不是「你欠了 16 组」；到了周日还没练完，它才变成真的欠。
  */
 export function weekExecution(
   schedules: Schedule[],
   trainedDays: Set<string>,
   now = Date.now(),
 ): WeekExecution {
-  const base = new Date(now);
-  const todayKey = dateKeyOf(base);
-  const { startKey } = weekRangeOf(base);
-  // 本周只看已经到期的部分：周三不该被周四的计划扣分
-  return executionInRange(schedules, trainedDays, startKey, todayKey);
+  const { startKey, endKey } = weekRangeOf(new Date(now));
+  return executionInRange(schedules, trainedDays, startKey, endKey);
 }
 
 /**
@@ -191,7 +192,8 @@ export function weekExecution(
  * 积累页看本周，报告页看本周 / 本月 —— 如果各写一份算法，
  * 同一个用户会在两个地方看到两个执行率，那是数据错，不是视角不同。
  *
- * `endKey` 由调用方裁到今天：本周期还没过完时，未来那几天不能进分母。
+ * `startKey` / `endKey` 都是闭区间，由调用方决定：
+ * 「本周」传整周（周一到周日），「本月」传整月 —— 见各调用点的说明。
  */
 export function executionInRange(
   schedules: Schedule[],
