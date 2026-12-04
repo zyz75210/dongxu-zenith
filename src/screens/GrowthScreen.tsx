@@ -1,12 +1,18 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ScrollView, StyleSheet, Text, TouchableOpacity, View,
 } from 'react-native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import HeaderCircle from '../components/HeaderCircle';
 import { C } from '../theme';
 import { pinSummary, weekExecution, weekSummary } from '../growth';
+import {
+  defaultRows, hideWidget, loadGrowthLayout, moveInRow, moveRow, normalizeLayout,
+  resetLayout as resetLayoutFn, restoreWidget, saveGrowthLayout,
+  type GrowthLayout, type WidgetSize,
+} from '../growthLayout';
 import type { DailyMap } from '../daily';
 import type { Totals } from '../totals';
 import type { Schedule } from '../data';
@@ -296,6 +302,98 @@ function GrowthScreen({ totals, daily, schedules, trainedDays, stats, onSoon, on
     });
   }, [week, exec, schedules, trainedDays, stats, totals]);
 
+  const byId = useMemo(() => {
+    const m = new Map<string, Widget>();
+    for (const w of widgets) m.set(w.id, w);
+    return m;
+  }, [widgets]);
+  const sizeOf = useCallback((id: string): WidgetSize => (byId.get(id)?.size ?? 'small'), [byId]);
+  const allIds = useMemo(() => widgets.map((w) => w.id), [widgets]);
+
+  /*
+   * 布局状态。直接存「行」结构（wide 独占一行、small 两张一行），
+   * 不存一维顺序 —— 一维顺序在用户隐藏卡片后，两两配对会漂移。
+   * 移动只有两种：↑↓ 整行、←→ 行内（见 growthLayout.ts 顶部说明）。
+   */
+  const [layout, setLayout] = useState<GrowthLayout>({ rows: defaultRows(allIds, sizeOf), hidden: [] });
+  const layoutLoaded = useRef(false);
+  useEffect(() => {
+    if (layoutLoaded.current) return;
+    layoutLoaded.current = true;
+    void (async () => {
+      const stored = await loadGrowthLayout();
+      setLayout(normalizeLayout(stored, allIds, sizeOf));
+    })();
+  }, [allIds, sizeOf]);
+
+  const [editing, setEditing] = useState(false);
+  const hiddenWidgets = useMemo(
+    () => layout.hidden.map((id) => byId.get(id)).filter((w): w is Widget => !!w),
+    [layout.hidden, byId],
+  );
+
+  /** 布局每次变动都落盘（改一次存一次，退出不丢） */
+  const commit = useCallback((next: GrowthLayout) => {
+    setLayout(next);
+    void saveGrowthLayout(next);
+  }, []);
+
+  const toggleEditing = useCallback(() => {
+    setEditing((e) => !e);
+  }, []);
+
+  const onHide = useCallback((id: string) => {
+    setLayout((prev) => {
+      const next = hideWidget(prev.rows, prev.hidden, id);
+      void saveGrowthLayout(next);
+      return next;
+    });
+  }, []);
+
+  const onRestore = useCallback((id: string) => {
+    setLayout((prev) => {
+      const next = restoreWidget(prev.rows, prev.hidden, id, sizeOf);
+      void saveGrowthLayout(next);
+      return next;
+    });
+  }, [sizeOf]);
+
+  const onReset = useCallback(() => {
+    commit(resetLayoutFn(allIds, sizeOf));
+  }, [commit, allIds, sizeOf]);
+
+  /** 上/下：整行移动 */
+  const shiftRow = useCallback((id: string, dir: -1 | 1) => {
+    setLayout((prev) => {
+      const moved = moveRow(prev.rows, id, dir);
+      if (!moved) return prev;
+      const next = { ...prev, rows: moved };
+      void saveGrowthLayout(next);
+      return next;
+    });
+  }, []);
+
+  /** 左/右：同一行两张半栏卡互换 */
+  const shiftInRow = useCallback((id: string, dir: -1 | 1) => {
+    setLayout((prev) => {
+      const moved = moveInRow(prev.rows, id, dir);
+      if (!moved) return prev;
+      const next = { ...prev, rows: moved };
+      void saveGrowthLayout(next);
+      return next;
+    });
+  }, []);
+
+  /** 每张卡四个方向的可用性（用来把箭头置灰） */
+  const canMove = useCallback((id: string) => {
+    return {
+      up: moveRow(layout.rows, id, -1) !== null,
+      down: moveRow(layout.rows, id, 1) !== null,
+      left: moveInRow(layout.rows, id, -1) !== null,
+      right: moveInRow(layout.rows, id, 1) !== null,
+    };
+  }, [layout.rows]);
+
   return (
     <ScrollView
       style={styles.screen}
@@ -312,12 +410,14 @@ function GrowthScreen({ totals, daily, schedules, trainedDays, stats, onSoon, on
         </View>
 
         {/* 编辑与「更多」：与训练 / 星球两页同一个组件、同一尺寸。
-            行为只属于本页 —— 编辑只改「我的组件」的顺序，不碰其它页面；更多只开本页设置 */}
+            行为只属于本页 —— 编辑只改「我的组件」的顺序和显示，不碰其它页面；
+            更多仍走统一提示（本页设置还没做）。编辑中铅笔变实底对勾。 */}
         <View style={styles.acts}>
           <HeaderCircle
-            icon="pencil-outline"
-            label="编辑"
-            onPress={() => onSoon('编辑模式')}
+            icon={editing ? 'checkmark' : 'pencil-outline'}
+            label={editing ? '完成' : '编辑'}
+            active={editing}
+            onPress={toggleEditing}
           />
           <HeaderCircle
             icon="ellipsis-horizontal"
@@ -420,24 +520,124 @@ function GrowthScreen({ totals, daily, schedules, trainedDays, stats, onSoon, on
 
       <View style={styles.sechead}>
         <Text style={styles.secTitle}>我的组件</Text>
-        <Text style={styles.secHint}>布局固定 · 自定义稍后开放</Text>
+        {editing ? (
+          <>
+            <Text style={styles.secHint}>↑↓ 调位置 · ←→ 换左右 · 眼睛隐藏</Text>
+            <TouchableOpacity onPress={onReset} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Text style={styles.secReset}>恢复默认</Text>
+            </TouchableOpacity>
+          </>
+        ) : (
+          <Text style={styles.secHint}>点铅笔可以调顺序和显示</Text>
+        )}
       </View>
 
       <View style={styles.grid}>
-        {widgets.map((w) => (
-          <TouchableOpacity
-            key={w.id}
-            activeOpacity={0.94}
-            onPress={() => onSoon(`「${w.name}」详情页`)}
-            style={w.size === 'wide' ? styles.wideCell : styles.smallCell}
-          >
-            <View style={styles.card}>
-              <View pointerEvents="none" style={styles.cardRing} />
-              <CardBody w={w} />
+        {layout.rows.map((row, ri) => {
+          const first = row[0];
+          const firstW = byId.get(first);
+          const isWide = firstW?.size === 'wide';
+          return (
+            <View key={`r${ri}-${row.join('-')}`} style={styles.rowWrap}>
+              {row.map((id) => {
+                const w = byId.get(id);
+                if (!w) return null;
+                const mv = editing ? canMove(id) : null;
+                return (
+                  <View
+                    key={id}
+                    style={w.size === 'wide' ? styles.wideCell : styles.smallCell}
+                  >
+                    <TouchableOpacity
+                      activeOpacity={editing ? 1 : 0.94}
+                      onPress={() => { if (!editing) onSoon(`「${w.name}」详情页`); }}
+                      disabled={editing}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${w.name}${editing ? '，编辑中' : ''}`}
+                    >
+                      <View style={styles.card}>
+                        <View pointerEvents="none" style={styles.cardRing} />
+                        <CardBody w={w} />
+                      </View>
+                    </TouchableOpacity>
+                    {editing && mv ? (
+                      <View style={styles.ctrl}>
+                        <TouchableOpacity
+                          style={[styles.cbtn, !mv.up && styles.cbtnOff]}
+                          disabled={!mv.up}
+                          onPress={() => shiftRow(id, -1)}
+                          accessibilityLabel={`${w.name}上移`}
+                        >
+                          <Ionicons name="chevron-up" size={15} color={mv.up ? '#2F6FD0' : '#C9CED8'} />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.cbtn, !mv.down && styles.cbtnOff]}
+                          disabled={!mv.down}
+                          onPress={() => shiftRow(id, 1)}
+                          accessibilityLabel={`${w.name}下移`}
+                        >
+                          <Ionicons name="chevron-down" size={15} color={mv.down ? '#2F6FD0' : '#C9CED8'} />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.cbtn, !mv.left && styles.cbtnOff]}
+                          disabled={!mv.left}
+                          onPress={() => shiftInRow(id, -1)}
+                          accessibilityLabel={`${w.name}左移`}
+                        >
+                          <Ionicons name="chevron-back" size={15} color={mv.left ? '#2F6FD0' : '#C9CED8'} />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.cbtn, !mv.right && styles.cbtnOff]}
+                          disabled={!mv.right}
+                          onPress={() => shiftInRow(id, 1)}
+                          accessibilityLabel={`${w.name}右移`}
+                        >
+                          <Ionicons name="chevron-forward" size={15} color={mv.right ? '#2F6FD0' : '#C9CED8'} />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.hidePill}
+                          onPress={() => onHide(id)}
+                          accessibilityLabel={`隐藏${w.name}`}
+                        >
+                          <Ionicons name="eye-off-outline" size={13} color="#2F6FD0" />
+                          <Text style={styles.hideText}>隐藏</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
             </View>
-          </TouchableOpacity>
-        ))}
+          );
+        })}
       </View>
+
+      {hiddenWidgets.length > 0 ? (
+        <>
+          <View style={styles.hiddenHead}>
+            <Text style={styles.hiddenTitle}>已隐藏 {hiddenWidgets.length}</Text>
+            <Text style={styles.secHint}>这些卡片没有删，随时能恢复</Text>
+          </View>
+          <View style={styles.grid}>
+            {hiddenWidgets.map((w) => (
+              <View key={w.id} style={w.size === 'wide' ? styles.wideCell : styles.smallCell}>
+                <View style={[styles.card, styles.hiddenCard]}>
+                  <View pointerEvents="none" style={styles.cardRing} />
+                  <CardBody w={w} />
+                  <TouchableOpacity
+                    style={styles.restorePill}
+                    onPress={() => onRestore(w.id)}
+                    accessibilityLabel={`恢复${w.name}`}
+                  >
+                    <Ionicons name="eye-outline" size={13} color="#2F6FD0" />
+                    <Text style={styles.hideText}>恢复</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ))}
+          </View>
+        </>
+      ) : null}
     </ScrollView>
   );
 }
@@ -758,17 +958,57 @@ const styles = StyleSheet.create({
   sparkBarToday: { backgroundColor: '#FFFFFF' },
 
   sechead: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    flexDirection: 'row', alignItems: 'center',
     paddingHorizontal: 3, paddingTop: 14, paddingBottom: 9,
   },
   secTitle: { fontSize: 11, color: '#16325C', fontWeight: '800', letterSpacing: 0.3 },
-  secHint: { fontSize: 9, color: '#87A3C8' },
+  secHint: { fontSize: 9, color: '#87A3C8', marginLeft: 'auto' },
+  secReset: { fontSize: 9.5, color: C.primary, fontWeight: '700', marginLeft: 8 },
 
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: GAP },
-  wideCell: { width: '100%' },
-  // 半栏：flexBasis 47% 保证一行只放得下两个，flexGrow 再把剩余空间平分
-  // 所以半栏卡必须成对出现，落单的那个会被拉成通栏
-  smallCell: { flexGrow: 1, flexBasis: '47%' },
+  grid: { gap: GAP },
+  // 一行一个容器：内部横向排（wide 一张占满，small 两张并排）
+  rowWrap: { flexDirection: 'row', gap: GAP },
+  // wide 和落单的 small 都用 flex:1 撑满整行；成对的 small 均分
+  wideCell: { flex: 1 },
+  /*
+   * 半栏卡：flex:1 让同一行的两张均分、落单的自动撑满整行。
+   * 不再用固定百分比 —— 固定宽在隐藏卡片后，落单的半栏卡会留半个空洞。
+   * 成对时两张各占一半，落单时自己占一行（这是可预期的，不是错位）。
+   */
+  smallCell: { flex: 1 },
+
+  // 编辑控制条：四个方向键 + 隐藏胶囊，紧挨成一组，放在卡片下方 8px
+  ctrl: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    marginTop: 8, marginBottom: 6,
+  },
+  cbtn: {
+    width: 30, height: 30, borderRadius: 15,
+    backgroundColor: '#F2F5FC',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  cbtnOff: { backgroundColor: '#F7F9FC' },
+  hidePill: {
+    height: 30, borderRadius: 15,
+    backgroundColor: '#F2F5FC',
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 10, marginLeft: 2,
+  },
+  hideText: { fontSize: 10.5, color: '#2F6FD0', fontWeight: '600' },
+
+  hiddenHead: {
+    flexDirection: 'row', alignItems: 'center',
+    paddingHorizontal: 3, paddingTop: 22, paddingBottom: 9,
+  },
+  hiddenTitle: { fontSize: 11, color: '#7C8698', fontWeight: '800', letterSpacing: 0.3 },
+  hiddenCard: { opacity: 0.55 },
+  restorePill: {
+    position: 'absolute', right: 10, top: 10,
+    height: 28, borderRadius: 14,
+    backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#CFE0F8',
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 10,
+  },
 
   card: {
     height: HEIGHT,

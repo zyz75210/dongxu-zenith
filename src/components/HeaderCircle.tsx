@@ -27,20 +27,27 @@ type Props = {
   onPress?: () => void;
   /** 无障碍名称，例如「编辑」「更多」 */
   label?: string;
+  /**
+   * 「正在进行中」的实底态：只有积累页的编辑模式用（铅笔 → 对勾）。
+   * 默认 false，不传就是原来那个浅灰圆 —— 其它两页完全不受影响。
+   * 注意仍然只共用长相：哪些页面用、点了做什么，由各页自己决定。
+   */
+  active?: boolean;
   /** 只用来补位（如 marginLeft:'auto'），不要在这里改尺寸 */
   style?: StyleProp<ViewStyle>;
 };
 
-export default function HeaderCircle({ icon, onPress, label, style }: Props) {
+export default function HeaderCircle({ icon, onPress, label, active = false, style }: Props) {
   return (
     <TouchableOpacity
-      style={[styles.circle, style]}
+      style={[styles.circle, active && styles.circleActive, style]}
       activeOpacity={0.7}
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={active ? { selected: true } : undefined}
     >
-      <Ionicons name={icon} size={ICON} color={C.text} />
+      <Ionicons name={icon} size={ICON} color={active ? C.white : C.text} />
     </TouchableOpacity>
   );
 }
@@ -51,4 +58,5 @@ const styles = StyleSheet.create({
     backgroundColor: C.soft,
     alignItems: 'center', justifyContent: 'center',
   },
+  circleActive: { backgroundColor: C.primary },
 });
