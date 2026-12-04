@@ -139,32 +139,19 @@ export function rowsOf(
 }
 
 /**
- * 拖拽：把「一组卡片」从一个位置挪到另一个位置。
- *
- * 拖拽单位是「组」：
- *   wide 卡 → 单张一组
- *   small 卡 → 同行的两张一组（成对拖）
- * 拖到目标行后，整体插入到那个位置，其它卡片顺移。
- *
- * 返回新的 order；不能动（如拖到自己身上）返回 null。
+ * 上移 / 下移：在一维顺序里把某张卡和相邻的一张互换位置。
+ * dir = -1 上移（和前面一张换），dir = 1 下移（和后面一张换）。
+ * 到头了（第一张上移、最后一张下移）返回 null，调用方把按钮置灰。
  */
-export function dragRows(
-  order: string[],
-  draggingId: string,
-  targetIndex: number,
-  getSize: (id: string) => WidgetSize,
-): string[] | null {
-  const rows = rowsOf(order, getSize);
-  const fromIdx = rows.findIndex((r) => r.ids.includes(draggingId));
-  if (fromIdx < 0) return null;
-  if (targetIndex < 0 || targetIndex >= rows.length) return null;
-
-  const moving = rows[fromIdx];
-  const rest = rows.filter((_, i) => i !== fromIdx);
-  // 目标位置（在移除 moving 之后的行序列里）
-  const insertAt = Math.min(targetIndex, rest.length);
-  const nextRows = [...rest.slice(0, insertAt), moving, ...rest.slice(insertAt)];
-  return nextRows.flatMap((r) => r.ids);
+export function moveInOrder(order: string[], id: string, dir: -1 | 1): string[] | null {
+  const i = order.indexOf(id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= order.length) return null;
+  const next = [...order];
+  const tmp = next[i];
+  next[i] = next[j];
+  next[j] = tmp;
+  return next;
 }
 
 /** 切换某张卡的尺寸（wide ↔ small）。返回新 sizes，若该卡不可调则原样返回。 */

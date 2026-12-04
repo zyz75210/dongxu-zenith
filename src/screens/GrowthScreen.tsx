@@ -6,12 +6,11 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import HeaderCircle from '../components/HeaderCircle';
-import DragGrid from '../components/DragGrid';
 import { C } from '../theme';
 import { pinSummary, weekExecution, weekSummary } from '../growth';
 import {
-  dragRows, hideCard, loadGrowthLayout, normalizeLayout, resetLayout as resetLayoutFn,
-  restoreCard, rowsOf, saveGrowthLayout, sizeOf, toggleSize as toggleSizeFn,
+  hideCard, loadGrowthLayout, moveInOrder, normalizeLayout, resetLayout as resetLayoutFn,
+  restoreCard, saveGrowthLayout, sizeOf, toggleSize as toggleSizeFn,
   type GrowthLayout, type WidgetSize,
 } from '../growthLayout';
 import type { DailyMap } from '../daily';
@@ -349,20 +348,6 @@ function GrowthScreen({ totals, daily, schedules, trainedDays, stats, onSoon, on
     () => layout.hidden.map((id) => byId.get(id)).filter((w): w is Widget => !!w),
     [layout.hidden, byId],
   );
-  /** 渲染用的行（可见卡按尺寸流式排） */
-  const visibleRows = useMemo(
-    () => rowsOf(layout.order, getSize),
-    [layout.order, getSize],
-  );
-  /** 转成 DragGrid 需要的行格式 */
-  const dragRowsView = useMemo(
-    () => visibleRows.map((r, i) => ({
-      key: `r${i}`,
-      ids: r.ids,
-      wide: r.size === 'wide',
-    })),
-    [visibleRows],
-  );
 
   /** 布局每次变动都落盘 */
   const commit = useCallback((next: GrowthLayout) => {
@@ -410,16 +395,16 @@ function GrowthScreen({ totals, daily, schedules, trainedDays, stats, onSoon, on
     });
   }, [defaultSize, canResize]);
 
-  /** 拖拽：把一组卡片挪到目标行 */
-  const onDragTo = useCallback((id: string, targetIndex: number) => {
+  /** 上移 / 下移：一维顺序里相邻互换 */
+  const onMove = useCallback((id: string, dir: -1 | 1) => {
     setLayout((prev) => {
-      const moved = dragRows(prev.order, id, targetIndex, getSize);
+      const moved = moveInOrder(prev.order, id, dir);
       if (!moved) return prev;
       const next = { ...prev, order: moved };
       void saveGrowthLayout(next);
       return next;
     });
-  }, [getSize]);
+  }, []);
 
   return (
     <ScrollView
@@ -549,37 +534,35 @@ function GrowthScreen({ totals, daily, schedules, trainedDays, stats, onSoon, on
         <Text style={styles.secTitle}>我的组件</Text>
         {editing ? (
           <>
-            <Text style={styles.secHint}>按住拖柄拖动 · 点尺寸切换宽窄</Text>
+            <Text style={styles.secHint}>点箭头调顺序 · 点眼睛隐藏</Text>
             <TouchableOpacity onPress={onReset} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
               <Text style={styles.secReset}>恢复默认</Text>
             </TouchableOpacity>
           </>
         ) : (
-          <Text style={styles.secHint}>长按卡片可编辑</Text>
+          <Text style={styles.secHint}>点右上角铅笔可编辑</Text>
         )}
       </View>
 
-      <DragGrid
-        rows={dragRowsView}
-        rowHeight={HEIGHT + 46}
-        gap={GAP}
-        editing={editing}
-        onDragEnd={onDragTo}
-        renderCard={(id, dh) => {
+      <View style={styles.grid}>
+        {layout.order.map((id, idx) => {
           const w = byId.get(id);
           if (!w) return null;
           const size = getSize(id);
           const resizeable = canResize(id);
-          // 把用户改过的尺寸覆盖到卡片上，CardBody 据此切换宽/半布局
           const wSized: Widget = { ...w, size };
+          const isFirst = idx === 0;
+          const isLast = idx === layout.order.length - 1;
           return (
-            <View>
+            <View
+              key={id}
+              style={size === 'wide' ? styles.cellFull : styles.cellHalf}
+            >
               <TouchableOpacity
                 activeOpacity={editing ? 1 : 0.94}
                 onPress={() => { if (!editing) onSoon(`「${w.name}」详情页`); }}
                 onLongPress={editing ? undefined : enterEditing}
                 delayLongPress={320}
-                disabled={false}
                 accessibilityRole="button"
                 accessibilityLabel={`${w.name}${editing ? '，编辑中' : ''}`}
               >
@@ -591,41 +574,50 @@ function GrowthScreen({ totals, daily, schedules, trainedDays, stats, onSoon, on
 
               {editing ? (
                 <View style={styles.ctrl}>
-                  {/* 拖柄：按住 250ms 浮起进入拖拽，再上下拖到目标位置（松手落位） */}
-                  <View style={styles.handleWrap} {...dh.panHandlers}>
-                    <Ionicons name="reorder-three" size={18} color="#2F6FD0" />
-                  </View>
+                  {/* 上移 / 下移：相邻互换 */}
+                  <TouchableOpacity
+                    style={[styles.cbtn, isFirst && styles.cbtnOff]}
+                    disabled={isFirst}
+                    onPress={() => onMove(id, -1)}
+                    accessibilityLabel={`${w.name}上移`}
+                  >
+                    <Ionicons name="chevron-up" size={16} color={isFirst ? '#C9CED8' : '#2F6FD0'} />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.cbtn, isLast && styles.cbtnOff]}
+                    disabled={isLast}
+                    onPress={() => onMove(id, 1)}
+                    accessibilityLabel={`${w.name}下移`}
+                  >
+                    <Ionicons name="chevron-down" size={16} color={isLast ? '#C9CED8' : '#2F6FD0'} />
+                  </TouchableOpacity>
                   {/* 宽窄切换 */}
                   <TouchableOpacity
-                    style={[styles.pill, !resizeable && styles.pillOff]}
+                    style={[styles.cbtn, !resizeable && styles.cbtnOff]}
                     disabled={!resizeable}
                     onPress={() => onToggleSize(id)}
                     accessibilityLabel={`${w.name}切换宽窄`}
                   >
                     <Ionicons
                       name={size === 'wide' ? 'contract-outline' : 'expand-outline'}
-                      size={13}
+                      size={15}
                       color={resizeable ? '#2F6FD0' : '#C9CED8'}
                     />
-                    <Text style={[styles.pillText, !resizeable && styles.pillTextOff]}>
-                      {size === 'wide' ? '变窄' : '变宽'}
-                    </Text>
                   </TouchableOpacity>
                   {/* 隐藏 */}
                   <TouchableOpacity
-                    style={styles.pill}
+                    style={styles.cbtn}
                     onPress={() => onHide(id)}
                     accessibilityLabel={`隐藏${w.name}`}
                   >
-                    <Ionicons name="eye-off-outline" size={13} color="#2F6FD0" />
-                    <Text style={styles.pillText}>隐藏</Text>
+                    <Ionicons name="eye-off-outline" size={15} color="#2F6FD0" />
                   </TouchableOpacity>
                 </View>
               ) : null}
             </View>
           );
-        }}
-      />
+        })}
+      </View>
 
       {/* 已隐藏（彻底消失，只在编辑模式下给一个管理入口） */}
       {editing && hiddenWidgets.length > 0 ? (
@@ -1004,28 +996,22 @@ const styles = StyleSheet.create({
   secHint: { fontSize: 9, color: '#87A3C8', marginLeft: 'auto' },
   secReset: { fontSize: 9.5, color: C.primary, fontWeight: '700', marginLeft: 8 },
 
-  grid: { gap: GAP },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: GAP },
+  cellFull: { width: '100%' },
+  // 半栏：固定宽 (容器 - gap)/2，两张正好一行；落单时保持半栏宽（右边留白，可预期）
+  cellHalf: { width: '48.5%' },
 
-  // 编辑控制条：拖柄 + 宽窄切换 + 隐藏，放在卡片下方
+  // 编辑控制条：上移 / 下移 / 宽窄 / 隐藏 四个方形图标按钮，放在卡片下方
   ctrl: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
     marginTop: 8, marginBottom: 6,
   },
-  // 拖柄：按住 300ms 进入拖拽
-  handleWrap: {
-    width: 34, height: 32, borderRadius: 10,
+  cbtn: {
+    width: 32, height: 32, borderRadius: 10,
     backgroundColor: '#F2F5FC',
     alignItems: 'center', justifyContent: 'center',
   },
-  pill: {
-    height: 32, borderRadius: 16,
-    backgroundColor: '#F2F5FC',
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: 10,
-  },
-  pillOff: { backgroundColor: '#F7F9FC' },
-  pillText: { fontSize: 10.5, color: '#2F6FD0', fontWeight: '600' },
-  pillTextOff: { color: '#C9CED8' },
+  cbtnOff: { backgroundColor: '#F7F9FC' },
 
   hiddenEntry: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
