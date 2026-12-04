@@ -6,21 +6,20 @@ import {
 /**
  * 可拖拽排序的网格（积累页「我的组件」专用，编辑模式）。
  *
- * 只负责「拖拽排序」，手势用 PanResponder 自研（项目没装拖拽库）。
+ * 只负责「拖拽排序」，手势用 PanResponder 自研。
  *
  * ## 拖拽语义（半卡成对）
  * 拖一张 small 卡 = 带动同行的另一张一起走；拖 wide 卡 = 单张走。
- * 落点按「行」对齐：位移换算目标行，松手整组插入目标行前。不会半张悬空。
+ * 落点按「行」对齐：位移换算目标行，松手整组插入目标行前。
  *
- * ## 手势（长按判定在 PanResponder 里，可靠）
- * 拖柄按下 → 300ms 内不移动 = 判定长按，进入拖拽（浮起）；
- * 手指移动 → 跟手（translateY），目标行画高亮线；松手 → 落位。
- * 300ms 内移动则视为普通滚动/点击，不进入拖拽。
+ * ## 手势
+ * 拖柄只在编辑模式渲染；按下 300ms 判定「按住待拖」，手指移动即跟手，松手落位。
+ * 每张卡的拖柄用闭包捕获自己的 id（id 不变，可安全捕获）；
+ * 会变的量（行顺序、行高、回调）一律走 ref。
  */
 
 export type DragRow = { key: string; ids: string[]; wide: boolean };
 export type DragHandlers = {
-  onLongPress: () => void;
   panHandlers: Record<string, unknown>;
   dragging: boolean;
 };
@@ -34,29 +33,24 @@ type Props = {
   gap: number;
 };
 
-const LONG_PRESS_MS = 300;
-
 export default function DragGrid({
   rows, renderCard, onDragEnd, editing, rowHeight, gap,
 }: Props) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [targetRow, setTargetRow] = useState<number | null>(null);
   const pan = useRef(new Animated.ValueXY()).current;
-  const info = useRef<{ id: string; fromRow: number } | null>(null);
-  const rowStep = rowHeight + gap;
 
-  // responder 闭包读最新值，用 ref 中转
-  const rowsLen = useRef(rows.length);
-  rowsLen.current = rows.length;
+  // 会变的量用 ref 中转（responder 按 id 缓存只建一次，闭包会过期）
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const onDragEndRef = useRef(onDragEnd);
   onDragEndRef.current = onDragEnd;
+  const rowStepRef = useRef(rowHeight + gap);
+  rowStepRef.current = rowHeight + gap;
+
   const activeRef = useRef<null | { id: string; fromRow: number }>(null);
-  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activate = (id: string) => {
-    // 实时查当前行索引，不能用创建 responder 时缓存的 ri（行顺序会变）
     const fromRow = rowsRef.current.findIndex((r) => r.ids.includes(id));
     if (fromRow < 0) return;
     activeRef.current = { id, fromRow };
@@ -71,49 +65,40 @@ export default function DragGrid({
     pan.setValue({ x: 0, y: 0 });
   };
 
-  /** 为一张卡的拖柄造一个 responder：按下计时，300ms 判定长按 */
-  const makeHandleResponder = (id: string) => {
-    return PanResponder.create({
-      onStartShouldSetPanResponder: () => editing,
-      onPanResponderGrant: () => {
-        if (longPressTimer.current) clearTimeout(longPressTimer.current);
-        longPressTimer.current = setTimeout(() => activate(id), LONG_PRESS_MS);
-      },
-      onPanResponderMove: (_, g) => {
-        // 长按前就移动了 → 取消计时，当作普通滚动
-        if (longPressTimer.current && !activeRef.current) {
-          clearTimeout(longPressTimer.current);
-          longPressTimer.current = null;
-        }
-        if (!activeRef.current) return;
-        pan.setValue({ x: 0, y: g.dy });
-        const cur = activeRef.current;
-        const delta = Math.round(g.dy / rowStep);
-        setTargetRow(Math.max(0, Math.min(rowsLen.current - 1, cur.fromRow + delta)));
-      },
-      onPanResponderRelease: (_, g) => {
-        if (longPressTimer.current) {
-          clearTimeout(longPressTimer.current);
-          longPressTimer.current = null;
-        }
-        const cur = activeRef.current;
-        if (!cur) return; // 没进入拖拽就松手 = 普通点击
-        const delta = Math.round(g.dy / rowStep);
-        const t = Math.max(0, Math.min(rowsLen.current - 1, cur.fromRow + delta));
-        deactivate();
-        onDragEndRef.current(cur.id, t);
-      },
-      onPanResponderTerminate: () => {
-        if (longPressTimer.current) {
-          clearTimeout(longPressTimer.current);
-          longPressTimer.current = null;
-        }
-        deactivate();
-      },
-    });
+  const finishDrag = (id: string, dy: number) => {
+    const cur = activeRef.current;
+    if (!cur) return;
+    const delta = Math.round(dy / rowStepRef.current);
+    const t = Math.max(0, Math.min(rowsRef.current.length - 1, cur.fromRow + delta));
+    deactivate();
+    onDragEndRef.current(id, t);
   };
 
-  const respondersRef = useRef<Record<string, ReturnType<typeof PanResponder.create>>>({});
+  /** 为某张卡造拖柄 responder（id 闭包捕获，安全）。
+   *  拖柄只在编辑模式渲染，所以按下立即激活拖动，不再叠一层长按判定 ——
+   *  长按判定是之前「没反应」的根源：300ms 里手指稍微一动就被判成滚动取消，
+   *  用户摸半天拖柄都拖不动。编辑模式下拖柄的唯一职责就是拖，直接按下即拖。 */
+  const makeHandle = (id: string) => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onPanResponderGrant: () => {
+      activate(id);
+    },
+    onPanResponderMove: (_, g) => {
+      if (!activeRef.current) return;
+      pan.setValue({ x: 0, y: g.dy });
+      const cur = activeRef.current;
+      const delta = Math.round(g.dy / rowStepRef.current);
+      setTargetRow(Math.max(0, Math.min(rowsRef.current.length - 1, cur.fromRow + delta)));
+    },
+    onPanResponderRelease: (_, g) => {
+      finishDrag(id, g.dy);
+    },
+    onPanResponderTerminate: () => {
+      deactivate();
+    },
+  });
+
+  const handlesRef = useRef<Record<string, ReturnType<typeof PanResponder.create>>>({});
 
   return (
     <View style={{ gap }}>
@@ -124,15 +109,10 @@ export default function DragGrid({
           )}
           <View style={[styles.row, { gap }]}>
             {row.ids.map((id) => {
+              if (!handlesRef.current[id]) handlesRef.current[id] = makeHandle(id);
               const dragging = draggingId === id;
-              // 每张卡的拖柄 responder（按 id 缓存，始终挂同一个，拖拽全程不换）
-              if (!respondersRef.current[id]) {
-                respondersRef.current[id] = makeHandleResponder(id);
-              }
-              const h = respondersRef.current[id];
               const handlers: DragHandlers = {
-                onLongPress: () => {},
-                panHandlers: h.panHandlers,
+                panHandlers: handlesRef.current[id].panHandlers,
                 dragging,
               };
               return (
