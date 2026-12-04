@@ -1,47 +1,46 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 /**
- * 积累页「我的组件」的自定义布局：顺序 + 隐藏。
+ * 积累页「我的组件」的自定义布局：顺序 + 尺寸 + 隐藏。
  *
- * 为什么单独一个文件：这份状态只属于积累页（用户 2026-11-23 定的规矩，
- * 每页的编辑只改自己），但排版算法是纯函数，抽出来才好推演边界情况。
+ * 单独一个文件：这份状态只属于积累页（用户 2026-11-23 定的规矩，每页的编辑只改自己），
+ * 但排版是纯函数，抽出来才好推演边界。
  *
- * ## 数据模型：直接存「行」，不存一维顺序
- * 这页是两列栅格：通栏卡（wide）独占一行，半栏卡（small）两张拼一行。
- * 若存一维顺序、渲染时再贪心两两配对，一旦用户隐藏一张半栏卡，配对就会漂移
- * （本来和 A 一组的 B 被拉到下一张旁边），行边界全乱。
+ * ## 数据模型：一维顺序 + 每张卡独立尺寸
+ * 每个板块有自己的 `size`（wide 通栏 / small 半栏），且**用户可以改**。
+ * 所以不能存「行」结构（行把两张半栏焊死了，改尺寸会破坏配对），
+ * 改为存一维顺序，渲染时按尺寸流式排：
+ *   wide 独占一行；small 两张一行；奇数时末尾落单占半行。
  *
- * 所以直接存行结构：
- *   rows: (string[])[]  每个元素是一行：wide 是 [id]，small 是 [id, id]
- * 移动只有两种，且都保证结果合法：
- *   ↑↓ 整行与相邻行互换；
- *   ←→ 同一行内两张半栏卡互换（wide 行、落单的 small 行没有左右邻居 → 不可用）。
- *
- * 隐藏的卡从 rows 里摘到 hidden，恢复时回到原行 —— 因为行是显式存的，
- * 不会出现「恢复后不知道插到哪一行」的问题。
+ * 拖拽时「半卡成对」：拖动一张半栏，自动带动同一行的另一张一起走，
+ * 落点永远对齐到行首，不会出现半张悬空、更不会破坏配对。
  */
 
-const KEY = 'zenith.growthLayout.v1';
+const KEY = 'zenith.growthLayout.v2';
 
 export type WidgetSize = 'wide' | 'small';
 
 export type GrowthLayout = {
-  /** 每一行是一组：wide = [id]，small = [id, id]（可能落单 [id]） */
-  rows: string[][];
-  /** 被藏起来的板块 id（数据都还在，只是不渲染） */
+  /** 板块 id 的顺序（不含隐藏的） */
+  order: string[];
+  /** 每张卡用户选的尺寸（缺省时用板块默认尺寸） */
+  sizes: Record<string, WidgetSize>;
+  /** 被彻底隐藏的板块 id */
   hidden: string[];
 };
 
-export const DEFAULT_LAYOUT: GrowthLayout = { rows: [], hidden: [] };
+export const DEFAULT_LAYOUT: GrowthLayout = { order: [], sizes: {}, hidden: [] };
 
-function strRows(v: unknown): string[][] {
+function strList(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
-  const out: string[][] = [];
-  for (const r of v) {
-    if (Array.isArray(r)) {
-      const ids = r.filter((x): x is string => typeof x === 'string');
-      if (ids.length > 0) out.push(ids);
-    }
+  return v.filter((x): x is string => typeof x === 'string');
+}
+
+function strMap(v: unknown): Record<string, WidgetSize> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  const out: Record<string, WidgetSize> = {};
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    if (val === 'wide' || val === 'small') out[k] = val;
   }
   return out;
 }
@@ -54,7 +53,7 @@ export async function loadGrowthLayout(): Promise<GrowthLayout | null> {
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
     const obj = parsed as Record<string, unknown>;
-    return { rows: strRows(obj.rows), hidden: strRows([]).flat() as string[] };
+    return { order: strList(obj.order), sizes: strMap(obj.sizes), hidden: strList(obj.hidden) };
   } catch {
     return null;
   }
@@ -64,169 +63,150 @@ export async function saveGrowthLayout(layout: GrowthLayout): Promise<void> {
   try {
     await AsyncStorage.setItem(KEY, JSON.stringify(layout));
   } catch {
-    // 写失败就保持内存里的状态，下次操作会再写一次
+    // 写失败就保持内存状态，下次操作会再写
   }
 }
 
 /**
- * 把默认板块清单拍平成初始行：wide 独占一行，small 两张一行（奇数时末尾落单）。
+ * 把存下来的布局对齐到当前板块清单（升级加卡 / 删卡 / 手改出错）。
+ *
+ * 尺寸约束：只有「允许变尺寸」的卡才接受用户的 size 覆盖，
+ * 内容复杂、只能保持一种尺寸的卡（跳绳积累 / 本周执行）强制回默认。
+ * 这个「谁可调」由调用方通过 canResize 传入，数据层不硬编码板块名。
  */
-export function defaultRows(allIds: string[], sizeOf: (id: string) => WidgetSize): string[][] {
-  const rows: string[][] = [];
-  for (let i = 0; i < allIds.length; i += 1) {
-    const id = allIds[i];
-    if (sizeOf(id) === 'wide') {
-      rows.push([id]);
+export function normalizeLayout(
+  layout: GrowthLayout | null,
+  allIds: string[],
+  defaultSize: (id: string) => WidgetSize,
+  canResize: (id: string) => boolean,
+): GrowthLayout {
+  const known = new Set(allIds);
+  const seen = new Set<string>();
+  const order: string[] = [];
+  for (const id of layout?.order ?? []) {
+    if (!known.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    order.push(id);
+  }
+  for (const id of allIds) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      order.push(id);
+    }
+  }
+
+  const sizes: Record<string, WidgetSize> = {};
+  for (const id of allIds) {
+    const over = layout?.sizes?.[id];
+    sizes[id] = over && canResize(id) ? over : defaultSize(id);
+  }
+
+  const hidden = (layout?.hidden ?? []).filter((id) => known.has(id));
+  return { order, sizes, hidden };
+}
+
+/** 某张卡当前生效的尺寸 */
+export function sizeOf(layout: GrowthLayout, id: string, defaultSize: (id: string) => WidgetSize): WidgetSize {
+  return layout.sizes[id] ?? defaultSize(id);
+}
+
+/**
+ * 把一维顺序按尺寸切成「行」，供渲染和拖拽落点计算用。
+ * 每行是 { ids, size }：wide 行 [id]，small 行 [id, id]（可能落单 [id]）。
+ */
+export type LayoutRow = { ids: string[]; size: WidgetSize };
+
+export function rowsOf(
+  order: string[],
+  getSize: (id: string) => WidgetSize,
+): LayoutRow[] {
+  const rows: LayoutRow[] = [];
+  for (let i = 0; i < order.length; i += 1) {
+    const id = order[i];
+    if (getSize(id) === 'wide') {
+      rows.push({ ids: [id], size: 'wide' });
       continue;
     }
-    const next = allIds[i + 1];
-    if (next !== undefined && sizeOf(next) === 'small') {
-      rows.push([id, next]);
+    const next = order[i + 1];
+    if (next !== undefined && getSize(next) === 'small') {
+      rows.push({ ids: [id, next], size: 'small' });
       i += 1;
     } else {
-      rows.push([id]);
+      rows.push({ ids: [id], size: 'small' });
     }
   }
   return rows;
 }
 
 /**
- * 把存下来的布局对齐到当前板块清单（升级加卡 / 删卡 / 手改出错 三种情况）。
+ * 拖拽：把「一组卡片」从一个位置挪到另一个位置。
+ *
+ * 拖拽单位是「组」：
+ *   wide 卡 → 单张一组
+ *   small 卡 → 同行的两张一组（成对拖）
+ * 拖到目标行后，整体插入到那个位置，其它卡片顺移。
+ *
+ * 返回新的 order；不能动（如拖到自己身上）返回 null。
  */
-export function normalizeLayout(
-  layout: GrowthLayout | null,
+export function dragRows(
+  order: string[],
+  draggingId: string,
+  targetIndex: number,
+  getSize: (id: string) => WidgetSize,
+): string[] | null {
+  const rows = rowsOf(order, getSize);
+  const fromIdx = rows.findIndex((r) => r.ids.includes(draggingId));
+  if (fromIdx < 0) return null;
+  if (targetIndex < 0 || targetIndex >= rows.length) return null;
+
+  const moving = rows[fromIdx];
+  const rest = rows.filter((_, i) => i !== fromIdx);
+  // 目标位置（在移除 moving 之后的行序列里）
+  const insertAt = Math.min(targetIndex, rest.length);
+  const nextRows = [...rest.slice(0, insertAt), moving, ...rest.slice(insertAt)];
+  return nextRows.flatMap((r) => r.ids);
+}
+
+/** 切换某张卡的尺寸（wide ↔ small）。返回新 sizes，若该卡不可调则原样返回。 */
+export function toggleSize(
+  sizes: Record<string, WidgetSize>,
+  id: string,
+  defaultSize: (id: string) => WidgetSize,
+  canResize: (id: string) => boolean,
+): Record<string, WidgetSize> | null {
+  if (!canResize(id)) return null;
+  const cur = sizes[id] ?? defaultSize(id);
+  const flipped: WidgetSize = cur === 'wide' ? 'small' : 'wide';
+  const next = { ...sizes, [id]: flipped };
+  return next;
+}
+
+/** 隐藏一张卡：从 order 移除、加入 hidden（彻底消失，不占位） */
+export function hideCard(layout: GrowthLayout, id: string): GrowthLayout {
+  if (layout.hidden.includes(id)) return layout;
+  return {
+    ...layout,
+    order: layout.order.filter((x) => x !== id),
+    hidden: [...layout.hidden, id],
+  };
+}
+
+/** 恢复一张卡：从 hidden 移除，插回 order 末尾（用户可再拖动定位） */
+export function restoreCard(layout: GrowthLayout, id: string): GrowthLayout {
+  if (!layout.hidden.includes(id)) return layout;
+  return {
+    ...layout,
+    order: [...layout.order, id],
+    hidden: layout.hidden.filter((x) => x !== id),
+  };
+}
+
+/** 恢复默认布局 */
+export function resetLayout(
   allIds: string[],
-  sizeOf: (id: string) => WidgetSize,
+  defaultSize: (id: string) => WidgetSize,
 ): GrowthLayout {
-  const known = new Set(allIds);
-  const seen = new Set<string>();
-  const rows: string[][] = [];
-
-  // 1) 保留存量行里还存在的卡（顺序、配对都不动）
-  for (const row of layout?.rows ?? []) {
-    const kept: string[] = [];
-    for (const id of row) {
-      if (known.has(id) && !seen.has(id)) {
-        seen.add(id);
-        kept.push(id);
-      }
-    }
-    if (kept.length > 0) rows.push(kept);
-  }
-
-  // 2) 补上「这次升级新加、存量里没有」的卡
-  const leftovers = allIds.filter((id) => !seen.has(id));
-  if (leftovers.length > 0) {
-    // 新卡接到已有半栏行末尾的空位，再单独成行，避免打破既有配对
-    for (const id of leftovers) {
-      const last = rows[rows.length - 1];
-      if (last && last.length === 1 && sizeOf(last[0]) === 'small' && sizeOf(id) === 'small') {
-        last.push(id);
-        seen.add(id);
-      }
-    }
-    const still = leftovers.filter((id) => !seen.has(id));
-    for (const id of still) {
-      if (sizeOf(id) === 'wide') {
-        rows.push([id]);
-        seen.add(id);
-      }
-    }
-    // 剩余的 small 两两成行
-    const smallLeft = still.filter((id) => !seen.has(id) && sizeOf(id) === 'small');
-    for (let i = 0; i < smallLeft.length; i += 2) {
-      rows.push(smallLeft[i + 1] ? [smallLeft[i], smallLeft[i + 1]] : [smallLeft[i]]);
-      seen.add(smallLeft[i]);
-      if (smallLeft[i + 1]) seen.add(smallLeft[i + 1]);
-    }
-  }
-
-  const hidden = (layout?.hidden ?? []).filter((id) => known.has(id) && !seen.has(id));
-  // 上面 hidden 的判定用了 seen，但 hidden 的卡本就不该进 rows —— 修正：
-  // 其实 hidden 应该在 rows 之外，单独过滤已知即可
-  const hiddenFixed = (layout?.hidden ?? []).filter((id) => known.has(id));
-  return { rows, hidden: hiddenFixed };
-}
-
-/** 把 rows 拍平成一维（存库时已经存 rows，这里只是给渲染/判定用） */
-export function flattenRows(rows: string[][]): string[] {
-  return rows.flat();
-}
-
-/**
- * ↑↓：整行与相邻行互换。不可动时返回 null。
- */
-export function moveRow(
-  rows: string[][],
-  id: string,
-  dir: -1 | 1,
-): string[][] | null {
-  const ri = rows.findIndex((r) => r.includes(id));
-  const ti = ri + dir;
-  if (ri < 0 || ti < 0 || ti >= rows.length) return null;
-  const next = rows.map((r) => [...r]);
-  const tmp = next[ri];
-  next[ri] = next[ti];
-  next[ti] = tmp;
-  return next;
-}
-
-/**
- * ←→：同一行内两张半栏卡互换。wide 行、落单 small 行没有左右邻居 → null。
- */
-export function moveInRow(
-  rows: string[][],
-  id: string,
-  dir: -1 | 1,
-): string[][] | null {
-  const ri = rows.findIndex((r) => r.includes(id));
-  if (ri < 0) return null;
-  const row = rows[ri];
-  if (row.length < 2) return null;
-  const ci = row.indexOf(id);
-  const ni = ci + dir;
-  if (ni < 0 || ni >= row.length) return null;
-  const next = rows.map((r) => [...r]);
-  const tmp = next[ri][ci];
-  next[ri][ci] = next[ri][ni];
-  next[ri][ni] = tmp;
-  return next;
-}
-
-/** 把某张卡从 rows 里摘到 hidden（保持行结构，若行空了就整行删掉） */
-export function hideWidget(rows: string[][], hidden: string[], id: string): GrowthLayout {
-  const nextRows: string[][] = [];
-  for (const row of rows) {
-    const kept = row.filter((x) => x !== id);
-    if (kept.length > 0) nextRows.push(kept);
-  }
-  return { rows: nextRows, hidden: [...hidden, id] };
-}
-
-/** 把某张卡从 hidden 恢复到它原来的行 */
-export function restoreWidget(
-  rows: string[][],
-  hidden: string[],
-  id: string,
-  sizeOf: (id: string) => WidgetSize,
-): GrowthLayout {
-  const nextHidden = hidden.filter((x) => x !== id);
-  if (!nextHidden.length && hidden.length === 0) return { rows, hidden };
-  // 恢复到行尾：优先塞进一个落单的 small 行，其次新增一行
-  const nextRows = rows.map((r) => [...r]);
-  const size = sizeOf(id);
-  if (size === 'small') {
-    const solo = nextRows.findIndex((r) => r.length === 1 && sizeOf(r[0]) === 'small');
-    if (solo >= 0) {
-      nextRows[solo].push(id);
-      return { rows: nextRows, hidden: nextHidden };
-    }
-  }
-  nextRows.push([id]);
-  return { rows: nextRows, hidden: nextHidden };
-}
-
-/** 恢复默认：按默认清单重建行，清空隐藏 */
-export function resetLayout(allIds: string[], sizeOf: (id: string) => WidgetSize): GrowthLayout {
-  return { rows: defaultRows(allIds, sizeOf), hidden: [] };
+  const sizes: Record<string, WidgetSize> = {};
+  for (const id of allIds) sizes[id] = defaultSize(id);
+  return { order: allIds, sizes, hidden: [] };
 }
